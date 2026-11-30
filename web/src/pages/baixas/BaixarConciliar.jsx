@@ -113,6 +113,7 @@ export default function BaixarConciliar() {
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro]       = useState('');
   const [marcados, setMarcados] = useState(new Set());
+  const [foraLote, setForaLote] = useState(new Set());   // [30/11/2026] itens de Conciliar que a usuaria tirou do "Conciliar marcados"
   const [abertos, setAbertos] = useState(new Set());
   const [edits, setEdits]     = useState({});       // id -> { tit: { lancto: {juros,multa,desconto} }, comp }
   const [res, setRes]         = useState({});       // ref -> { fase, simular, status, mensagem, lancto_fin }
@@ -245,6 +246,14 @@ export default function BaixarConciliar() {
   const lancarDepdin = item => { const ls = linhasDepdin(item), soma = r2(ls.reduce((s, l) => s + Number(l.valor || 0), 0)), c = item.depdin?.conta;
     pedirConfirmacao([{ ref: item.id, cbas: ls.map(l => l.cba) }], api.bxcDepdin, 'Lançar o depósito em dinheiro?',
       `${fmt(soma)} · ${fmtN(ls.length)} depósito(s) de ${fmtBr(item.data)}. Nasce a transferência (712) da conta ${c?.agn || ''} ${c?.nome || ''} para esta conta, já conciliada com essas linhas. Complemento: ${c?.compl || ''} - DEP DIN ${fmtBr(item.data)}.`); };
+  // [30/11/2026] CONCILIAR MARCADOS (Alexandre: "acertar todos de uma vez"): os itens da secao Conciliar que o motor ja marcou (nivel 1/2, com
+  // lancamento escolhido) e que a usuaria nao tirou do lote. Mesma /bxc/conciliar de cada item: simula todos, mostra as recusas, grava os validos.
+  // Nao baixa nada. Nivel 3 (candidatos, sem lancamento escolhido) e a soma do mesmo dia sem fornecedor comum (desmarcada) ficam de fora.
+  const noLote = i => i.selecionado && (i.movs || []).length > 0 && res[i.id]?.status !== 'B';
+  const loteConc = [...lotes, ...conciliar].filter(i => noLote(i) && !foraLote.has(i.id));
+  const somaLoteConc = r2(loteConc.reduce((s, i) => s + Number(i.valor_banco || 0), 0));
+  const conciliarMarcados = () => pedirConfirmacao(loteConc.map(i => ({ ref: i.id, conta, movs: i.movs.map(m => ({ seq: m.seq, lancto: m.lancto })), cbas: (i.linhas || []).map(l => l.cba) })),
+    api.bxcConciliar, `Conciliar ${fmtN(loteConc.length)} item(ns) no Mega?`, `${fmt(somaLoteConc)} na conta ${contaAtual?.nome || conta}. Não baixa nada: só liga ao extrato os lançamentos que já estão no Mega. Antes de gravar, cada item é conferido; o que o Mega recusar aparece e fica de fora.`);
   const conciliarItem = item => pedirConfirmacao([{ ref: item.id, conta, movs: (item.movs || []).map(m => ({ seq: m.seq, lancto: m.lancto })), cbas: (item.linhas || []).map(l => l.cba) }], api.bxcConciliar, 'Conciliar no Mega?', `${fmtN(item.movs?.length || 0)} lançamento(s) × ${fmtN(item.linhas?.length || 0)} linha(s) do extrato · ${fmt(item.valor_banco)}.`);
   function decidirBaixar(item) {
     const sel = escolha[item.id] || new Set();
@@ -592,7 +601,11 @@ export default function BaixarConciliar() {
       {reais.length > 0 && <Secao titulo="Lançar no Mega" qt={reais.length} icone={FilePlus2} aberta={secoes.real} onToggle={() => setSecoes(s => ({ ...s, real: !s.real }))} nota="tarifas e outros movimentos reais, sem título">
         {reais.map(i => <Card key={i.id} item={i} acao={<button className="btn-prim text-xs py-1.5" disabled={rodando || res[i.id]?.status === 'B' || !i.depara?.id || !i.depara?.classe} title={!i.depara?.id ? 'sem de-para para esta linha' : !i.depara?.classe ? 'de-para sem classe financeira: configure' : ''} onClick={() => lancarReal(i)}><FilePlus2 size={13} /> Lançar</button>} />)}</Secao>}
       {(lotes.length + conciliar.length) > 0 && <Secao titulo="Conciliar" qt={lotes.length + conciliar.length} icone={Link2} aberta={secoes.conciliar} onToggle={() => setSecoes(s => ({ ...s, conciliar: !s.conciliar }))} nota="já está no Mega, só falta ligar ao extrato (inclui lote de cobrança)">
-        {[...lotes, ...conciliar].map(i => <Card key={i.id} item={i} acao={<button className="btn-prim text-xs py-1.5" disabled={rodando || res[i.id]?.status === 'B' || !((i.movs || []).length || (i.candidatos_mov || []).length)} onClick={() => (i.movs || []).length ? conciliarItem(i) : i.candidatos_mov.length === 1 ? conciliarItem({ ...i, movs: [i.candidatos_mov[0]] }) : setAbertos(a => a.has?.(i.id) ? a : toggle(a, i.id))}><Link2 size={13} /> Conciliar</button>} />)}</Secao>}
+        {loteConc.length + [...lotes, ...conciliar].filter(i => noLote(i) && foraLote.has(i.id)).length > 0 && <div className="flex flex-wrap items-center gap-3 mb-3">
+          <button className="btn-prim text-sm px-4 py-2 rounded-xl disabled:opacity-40" disabled={!loteConc.length || rodando} onClick={conciliarMarcados}><Link2 size={15} /> Conciliar marcados {loteConc.length ? `${fmtN(loteConc.length)} · ${fmt(somaLoteConc)}` : ''}</button>
+          <span className="text-xs text-gray-500">só os que já vêm marcados (lançamento escolhido); desmarque no item o que não quiser. Os de confiança baixa ficam de fora.</span>
+        </div>}
+        {[...lotes, ...conciliar].map(i => <Card key={i.id} item={i} acao={<>{noLote(i) && <label className="inline-flex items-center gap-1 text-xs text-gray-400 mr-2 cursor-pointer" title="Incluir no Conciliar marcados"><input type="checkbox" className="accent-prim-500 w-4 h-4" checked={!foraLote.has(i.id)} disabled={rodando} onChange={() => setForaLote(f => toggle(f, i.id))} /> no lote</label>}<button className="btn-prim text-xs py-1.5" disabled={rodando || res[i.id]?.status === 'B' || !((i.movs || []).length || (i.candidatos_mov || []).length)} onClick={() => (i.movs || []).length ? conciliarItem(i) : i.candidatos_mov.length === 1 ? conciliarItem({ ...i, movs: [i.candidatos_mov[0]] }) : setAbertos(a => a.has?.(i.id) ? a : toggle(a, i.id))}><Link2 size={13} /> Conciliar</button></>} />)}</Secao>}
       {infos.length > 0 && <Secao titulo="Informativos" qt={infos.length} icone={Info} aberta={secoes.info} onToggle={() => setSecoes(s => ({ ...s, info: !s.info }))} nota="aplicação automática e rendimentos: não são títulos">
         {infos.map(i => <Card key={i.id} item={i} />)}</Secao>}
 

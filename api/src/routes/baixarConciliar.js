@@ -74,6 +74,13 @@ const dt = s => `TO_DATE('${s}','YYYY-MM-DD')`;
 const isoHoje = () => new Date().toISOString().slice(0, 10);
 const addDias = (iso, n) => { const d = new Date(iso + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const dias = (a, b) => Math.round((Date.parse(a + 'T12:00:00Z') - Date.parse(b + 'T12:00:00Z')) / 86400000);
+// [30/11/2026] datas DD/MM que o banco escreve no historico da linha (Itau PIX QRS: "PIX QRS MANOEL MESS31/10", colado no nome) e se uma delas
+// e a data do lancamento (e nao a da linha). Dia 01-31 e mes 01-12; "31/10/2026" tambem conta. Sem data no historico = false (nao muda nada).
+const datasDoHist = h => [...String(h || '').matchAll(/(\d{2})\/(\d{2})(?!\d)/g)].filter(x => +x[1] >= 1 && +x[1] <= 31 && +x[2] >= 1 && +x[2] <= 12).map(x => `${x[1]}/${x[2]}`);
+// So conta data DIFERENTE da data da propria linha: "CARLOS 18/11" numa linha de 18/11 nao diz nada novo (medido em 30/11: promovia linhas
+// de nivel 3 com 2 lancamentos de mesmo valor no dia). "MESS31/10" numa linha de 03/11 diz que o PIX foi em 31/10.
+const ddmm = iso => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`;
+const dataNoHist = (linha, m) => !!m?.data && !!linha?.data && ddmm(m.data) !== ddmm(linha.data) && datasDoHist(linha.hist).includes(ddmm(m.data));
 const isAdmin = u => u?.perm === 'A';
 const temModulo = (u, cod) => isAdmin(u) || (u?.modulos || []).some(m => m.codigo === cod);
 const ehData = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
@@ -645,12 +652,19 @@ export async function motor(agn, filtro = {}) {
     const cand = movs.filter(m => !m.usado && m.nat === natMega && Math.abs(m.vl - l.vl) < 0.005 && Math.abs(dias(m.data, l.data)) <= P.janela)
       .filter(m => !(m.acao === 712 && m.cp_agn && cp && cp.conta !== m.cp_agn))
       .filter(m => !(m.acao === 712 && m.cp_agn && !cp && linhas.some(o => o.cba !== l.cba && !o.casada && o.nat === l.nat && Math.abs(o.vl - l.vl) < 0.005 && Math.abs(dias(o.data, m.data)) <= P.janela && pontaDe(o) === m.cp_agn)))
-      .sort((a, b) => ((b.acao === 712 && cp && b.cp_agn === cp.conta) - (a.acao === 712 && cp && a.cp_agn === cp.conta)) || Math.abs(dias(a.data, l.data)) - Math.abs(dias(b.data, l.data)));
+      .sort((a, b) => ((b.acao === 712 && cp && b.cp_agn === cp.conta) - (a.acao === 712 && cp && a.cp_agn === cp.conta))
+        || (dataNoHist(l, b) - dataNoHist(l, a))   // [30/11/2026] data que o banco poe no historico da linha (PIX QRS "...MESS31/10") = data do lancamento: vem primeiro
+        || Math.abs(dias(a.data, l.data)) - Math.abs(dias(b.data, l.data)));
     const afim = !!(cand.length && cand[0].acao === 712 && cp && cand[0].cp_agn === cp.conta);
     // [28/10/2026] varias linhas do banco com o mesmo valor e um lancamento so (ex.: 4 PIX de 50.000 em 22, 23, 26 e 27/10 x 1 baixa de 22/10):
     // o lancamento fica com a linha mais proxima dele; as outras seguem para os titulos em vez de apontar todas para o mesmo lancamento.
-    const maisPerto = cand.length && (afim || rivaisPool.filter(o => !o.casada && o.nat === l.nat && Math.abs(o.vl - l.vl) < 0.005 && Math.abs(dias(o.data, cand[0].data)) <= P.janela)
-      .every(o => Math.abs(dias(l.data, cand[0].data)) <= Math.abs(dias(o.data, cand[0].data))));
+    const maisPertoDe = m => rivaisPool.filter(o => !o.casada && o.nat === l.nat && Math.abs(o.vl - l.vl) < 0.005 && Math.abs(dias(o.data, m.data)) <= P.janela)
+      .every(o => Math.abs(dias(l.data, m.data)) <= Math.abs(dias(o.data, m.data)) || (dataNoHist(l, m) && !dataNoHist(o, m)));
+    // [30/11/2026] o candidato mais proximo e de OUTRA linha mais perto dele: tenta os proximos antes de desistir. Caso 21725: linha 03/11
+    // "PIX QRS MANOEL MESS31/10" (32,00) pegava o 706 de 04/11 (que e da linha de 04/11), desistia e ia para "marque os lancamentos",
+    // com o 706 4926175 de 31/10 livre e sem rival.
+    if (!afim && cand.length > 1 && !maisPertoDe(cand[0])) { const k = cand.findIndex(maisPertoDe); if (k > 0) cand.unshift(...cand.splice(k, 1)); }
+    const maisPerto = cand.length && (afim || maisPertoDe(cand[0]));
     if (cand.length && maisPerto) {
       const rivais = linhas.filter(o => o.cba !== l.cba && !o.casada && o.nat === l.nat && Math.abs(o.vl - l.vl) < 0.005 && Math.abs(dias(o.data, cand[0].data)) <= P.janela).length;
       const unico = afim || (cand.length === 1 && rivais === 0);
@@ -669,10 +683,13 @@ export async function motor(agn, filtro = {}) {
         const outraData = datasHist.length > 0 && !datasHist.includes(dl);
         if (nMov === 1 && nLin === 1 && !outraData) av0 = { ...av0, nivel: 2, loja_du: true };
       }
+      // [30/11/2026] a data do PIX no historico da linha e a do lancamento, e so ele tem essa data entre os candidatos: sobe para nivel 2 (marcado)
+      const dataHist = !afim && dataNoHist(l, cand[0]) && cand.filter(m => dataNoHist(l, m)).length === 1;
+      if (dataHist && av0.nivel === 3 && av0.compat) av0 = { ...av0, nivel: 2, data_hist: true };
       // [28/10/2026] a outra ponta desta linha e a conta do outro lado da transferencia: vale como identidade
       const av = afim ? { ...av0, ident: true, nivel: av0.compat && av0.d === 0 ? 1 : 2 } : av0;
       const porque = [av.d === 0 ? 'mesma data' : av.loja_du ? `${av.d} dia(s) corrido(s) = ${du} dia util (loja)` : `${av.d} dia(s) de diferenca`, av.loja_du ? 'par unico no dia util' : unico ? 'par unico' : `${cand.length} lancamento(s) e ${rivais + 1} linha(s) do banco com esse valor`,
-        av.compat ? 'tipo compativel' : `tipo ${l.tpd} x ${cand[0].tpd} fora do padrao`, afim ? `outra ponta na conta ${cp.conta}` : av.ident ? 'nome/documento confere' : 'sem nome no historico'].join(', ');
+        av.compat ? 'tipo compativel' : `tipo ${l.tpd} x ${cand[0].tpd} fora do padrao`, ...(av.data_hist ? ['data do PIX no historico do banco confere'] : []), afim ? `outra ponta na conta ${cp.conta}` : av.ident ? 'nome/documento confere' : 'sem nome no historico'].join(', ');
       if (av.nivel <= 2) {
         cand[0].usado = true; l.casada = true;
         itens.push({ ...it, situacao: 'conciliar', tipo: 'C', nivel: av.nivel, confianca: av.nivel === 1 ? 'alta' : 'media', selecionado: true, movs: [cand[0]],

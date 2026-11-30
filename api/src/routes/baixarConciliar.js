@@ -240,6 +240,38 @@ function compativelLoja(l, m) {
   if (/\bDEP\b.*\bDIN\b|\bDINHEIRO\b/.test(h)) return !CARTAO.has(m.tpd) && m.tpd !== 'PIX';
   return true;
 }
+// [30/11/2026] passo 4c do motor: linha de SAIDA (D) que ja foi paga no Mega por 2+ lancamentos da conta ainda nao conciliados (705 de varias
+// parcelas baixadas a mao, pagas pelo banco num boleto/PIX so). Devolve { movs, conf, nivel, como } ou null (segue para os titulos em aberto).
+//   (a) lancamentos do MESMO fornecedor (contraparte) cuja soma = linha, combinacao UNICA no conjunto de todos os fornecedores -> media, marcado;
+//   (b) senao combinacao UNICA de 2 a 4 lancamentos do MESMO dia da linha, e nenhum titulo em aberto com saldo = linha -> baixa, desmarcado.
+//   Fora do pool: transferencia (712, tem a regra da outra ponta) e lancamento que tem linha PROPRIA do banco com o mesmo valor (a linha grande
+//   nao pode roubar o lancamento de uma linha menor que ainda vai casar 1 x 1 no passo 3; as linhas sao processadas da maior para a menor).
+function saidaJaBaixada(l, movs, rivaisPool, candP, P) {
+  const temLinhaPropria = m => rivaisPool.some(o => o.cba !== l.cba && !o.casada && o.nat === l.nat && Math.abs(o.vl - m.vl) < 0.005 && Math.abs(dias(o.data, m.data)) <= P.janela);
+  const pool = movs.filter(m => !m.usado && m.nat === 'C' && m.acao !== 712 && m.vl > 0 && m.vl < l.vl && Math.abs(dias(m.data, l.data)) <= P.janela && !temLinhaPropria(m));
+  if (pool.length < 2) return null;
+  const fecham = [];
+  for (const g of porAgente(pool.filter(m => m.cp_agn).map(m => ({ ...m, agn_id: m.cp_agn })))) {
+    if (g.length < 2 || g.length > 40) continue;
+    const c = combinacoes([...g].sort((a, b) => b.vl - a.vl), l.vl, 10, 2);
+    if (c.length !== 1 || !c[0]) { if (c.length > 1) return null; continue; }   // o mesmo fornecedor fecha de 2 jeitos: a usuaria decide pela busca
+    fecham.push(c[0]);
+    if (fecham.length > 1) return null;                                          // 2 fornecedores fecham: ambiguo
+  }
+  const deMovs = sel => sel.map(x => movs.find(m => m.org === x.org && m.seq === x.seq && m.lancto === x.lancto)).filter(Boolean);
+  if (fecham.length === 1) {
+    const sel = deMovs(fecham[0]);
+    return { movs: sel, conf: 'media', nivel: 2, como: `${sel.length} lancamentos de ${(sel[0].contraparte || 'mesmo fornecedor').slice(0, 50)} somam o valor do banco` };
+  }
+  if ((candP || []).some(t => !t.usado && Math.abs(t.saldo - l.vl) < 0.005)) return null;   // ha titulo em aberto do valor: o passo 5 decide
+  const dia = pool.filter(m => m.data === l.data).sort((a, b) => b.vl - a.vl).slice(0, 80);
+  const c = dia.length >= 2 ? combinacoes(dia, l.vl, 4, 2) : [];
+  if (c.length === 1 && c[0] && c[0].length >= 2) {
+    const sel = deMovs(c[0]);
+    return { movs: sel, conf: 'baixa', nivel: 3, como: `${sel.length} lancamentos do mesmo dia somam o valor do banco (combinacao unica, confira os fornecedores)` };
+  }
+  return null;
+}
 async function clientePorOperacao(movs) {
   for (let i = 0; i < movs.length; i += 300) {
     const lote = movs.slice(i, i + 300);
@@ -420,6 +452,51 @@ export async function buscarTitulos(f) {
     bloqueio: r.APROV !== 'S' ? 'nao aprovado para pagamento' : r.HBK !== 'NO' ? `em remessa eletronica (${r.HBK}): a baixa vem pelo retorno` : '' }));
   await anexarPedidos(titulos);
   return { titulos, mais: rows.length > 200 };
+}
+
+// [30/11/2026] PARTE B do "so conciliar" (Alexandre): na mesma busca, os lancamentos DESTA conta ja feitos no Mega (baixa 705/706...) e ainda
+// NAO conciliados, achados pelo titulo que eles baixaram (nome/fantasia/CNPJ do agente, documento do titulo ou do lancamento, filial do titulo).
+// Janela: data do lancamento ate BXC_JANELA_DIAS (minimo 10) da linha. Sem filtro de valor (o ponto e somar varios). So leitura; a tela
+// concilia com CCS_P_GFIN_BXC_CONC (mesma rota /bxc/conciliar do passo 3), nunca baixa de novo. FIN_REFERENCIAFIN nos dois papeis (ORI_ e sem
+// prefixo), como o subCp: a 705 aponta o titulo pelo ORI_ (medido em 4930531/4930533, GALLOTTI).
+export async function buscarBaixados(f) {
+  const P = await params();
+  const jan = Math.max(P.janela, 10), natMega = f.tipo === 'P' ? 'C' : 'D';
+  const nome = ascii(f.nome, 60).toUpperCase(), digitos = String(f.nome || '').replace(/\D/g, ''), doc = ascii(f.doc, 30).toUpperCase();
+  const filtroT = [
+    nome ? `(${SEM_ACENTO('A.AGN_ST_NOME')} LIKE '%${nome}%' OR ${SEM_ACENTO('A.AGN_ST_FANTASIA')} LIKE '%${nome}%'${digitos.length >= 5 ? ` OR REGEXP_REPLACE(A.AGN_ST_CGC,'[^0-9]','') LIKE '%${digitos}%'` : ''})` : null,
+    doc ? `(UPPER(T.MOV_ST_DOCUMENTO) LIKE '%${doc}%' OR UPPER(M.MOV_ST_DOCUMENTO) LIKE '%${doc}%')` : null,
+    f.fil ? `T.FIL_IN_CODIGO = ${num(f.fil)}` : null,
+  ].filter(Boolean);
+  const ref = papel => `
+    SELECT M.ORG_IN_CODIGO ORG, M.MOV_SEQ_IN_CODIGO SEQ, M.MOV_IN_NUMLANCTO LANC, T.MOV_IN_NUMLANCTO TLANC, T.MOV_ST_DOCUMENTO TDOC, T.MOV_ST_PARCELA TPARC, T.FIL_IN_CODIGO TFIL,
+           T.AGN_IN_CODIGO TAGN, SUBSTR(A.AGN_ST_NOME,1,60) TNOME
+      FROM MEGA.FIN_MOVIMENTO M, MEGA.FIN_REFERENCIAFIN R, MEGA.FIN_MOVIMENTO T, MEGA.GLO_AGENTES A
+     WHERE M.AGN_IN_CODIGO = ${num(f.conta)} AND M.AGN_TAU_ST_CODIGO = 'N' AND M.MOV_TAB_IN_CODIGO = 352 AND M.ORG_IN_CODIGO = ${num(f.org)}
+       AND NVL(M.MOV_CH_CONCILIADO,'N') = 'N' AND M.CON_IN_SEQUENCIAL IS NULL AND NVL(M.MOV_CH_SITUACAO,'A') <> 'C' AND NVL(M.MOV_BO_PREVISAO,'N') = 'N'
+       AND M.MOV_CH_NATUREZA = '${natMega}' AND M.MOV_DT_DATADOCTO BETWEEN ${dt(addDias(f.data, -jan))} AND ${dt(addDias(f.data, jan))}
+       AND R.${papel}ORG_TAB_IN_CODIGO = M.ORG_TAB_IN_CODIGO AND R.${papel}ORG_PAD_IN_CODIGO = M.ORG_PAD_IN_CODIGO AND R.${papel}ORG_IN_CODIGO = M.ORG_IN_CODIGO
+       AND R.${papel}ORG_TAU_ST_CODIGO = M.ORG_TAU_ST_CODIGO AND R.${papel}MOV_TAB_IN_CODIGO = M.MOV_TAB_IN_CODIGO AND R.${papel}MOV_SEQ_IN_CODIGO = M.MOV_SEQ_IN_CODIGO
+       AND R.${papel}MOV_IN_NUMLANCTO = M.MOV_IN_NUMLANCTO
+       AND T.ORG_TAB_IN_CODIGO = R.REF_ORG_TAB_IN_CODIGO AND T.ORG_PAD_IN_CODIGO = R.REF_ORG_PAD_IN_CODIGO AND T.ORG_IN_CODIGO = R.REF_ORG_IN_CODIGO
+       AND T.ORG_TAU_ST_CODIGO = R.REF_ORG_TAU_ST_CODIGO AND T.MOV_TAB_IN_CODIGO = R.REF_MOV_TAB_IN_CODIGO AND T.MOV_SEQ_IN_CODIGO = R.REF_MOV_SEQ_IN_CODIGO
+       AND T.MOV_IN_NUMLANCTO = R.REF_MOV_IN_NUMLANCTO
+       AND A.AGN_TAB_IN_CODIGO = T.AGN_TAB_IN_CODIGO AND A.AGN_PAD_IN_CODIGO = T.AGN_PAD_IN_CODIGO AND A.AGN_IN_CODIGO = T.AGN_IN_CODIGO
+       ${filtroT.length ? 'AND ' + filtroT.join(' AND ') : ''}`;
+  const refs = await megaQuery(`SELECT * FROM (${ref('ORI_')} UNION ${ref('')}) WHERE ROWNUM <= 400`);
+  if (!refs.length) return [];
+  const chaves = [...new Set(refs.map(r => `${num(r.ORG)}.${num(r.SEQ)}.${num(r.LANC)}`))].slice(0, 100);
+  const movs = await megaQuery(`
+    SELECT M.ORG_IN_CODIGO ORG, M.MOV_SEQ_IN_CODIGO SEQ, M.MOV_IN_NUMLANCTO LANC, TO_CHAR(M.MOV_DT_DATADOCTO,'YYYY-MM-DD') DT, M.MOV_RE_VALOR VL, M.TPD_ST_CODIGO TPD,
+           M.MOV_ST_DOCUMENTO DOC, M.ACAO_IN_CODIGO ACAO, SUBSTR(NVL(M.MOV_ST_COMPLHIST,''),1,100) HIST
+      FROM MEGA.FIN_MOVIMENTO M
+     WHERE M.MOV_TAB_IN_CODIGO = 352 AND M.ORG_IN_CODIGO = ${num(f.org)} AND M.MOV_IN_NUMLANCTO IN (${chaves.map(k => num(k.split('.')[2])).join(',')})`);
+  return movs.filter(m => chaves.includes(`${num(m.ORG)}.${num(m.SEQ)}.${num(m.LANC)}`)).map(m => {
+    const ts = refs.filter(r => num(r.ORG) === num(m.ORG) && num(r.SEQ) === num(m.SEQ) && num(r.LANC) === num(m.LANC));
+    const tits = [...new Map(ts.map(r => [num(r.TLANC), { lancto: num(r.TLANC), doc: r.TDOC || '', parcela: r.TPARC || '', fil_id: num(r.TFIL), agn_id: num(r.TAGN), agn_nome: (r.TNOME || '').trim() }])).values()];
+    return { org: num(m.ORG), seq: num(m.SEQ), lancto: num(m.LANC), data: m.DT, vl: r2(m.VL), tpd: m.TPD || '', doc: m.DOC || '', acao: num(m.ACAO), hist: m.HIST || '',
+      contraparte: tits[0]?.agn_nome || '', titulos: tits };
+  }).sort((a, b) => a.data.localeCompare(b.data) || a.contraparte.localeCompare(b.contraparte) || b.vl - a.vl);
 }
 
 // [28/10/2026] OUTRA PONTA DO DINHEIRO NO GRUPO (Alexandre: adiantamento de cliente, adiantamento a fornecedor e transferencia entre contas).
@@ -658,6 +735,18 @@ export async function motor(agn, filtro = {}) {
             : pool.length ? 'Conta de loja: marque os lancamentos do Mega que somam o valor do banco (titulos ja baixados pela baixa automatica)' : 'Conta de loja: nenhum lancamento pendente no Mega na janela; lance pelo Mega ou registre como adiantamento' });
       }
       continue;
+    }
+    // 4c) [30/11/2026] SAIDA JA PAGA NO MEGA EM MAIS DE UM LANCAMENTO (loja e industria). Pedido do Alexandre: "como ja tem dois titulos baixados,
+    //     deveria sugerir somente a conciliacao, e nao mais a baixa". Caso: 21725 em 03/11, BOLETO PAGO GALLOTTI 1.718,56 = 705 PGTOM 1651 (410,00)
+    //     + 1650 (1.308,56), os dois pendentes; o passo 3 so casa valor igual e o passo 5 so ve titulo com saldo -> "sem titulo correspondente".
+    if (l.nat === 'D') {
+      const sj = saidaJaBaixada(l, movs, rivaisPool, candP, P);
+      if (sj) {
+        sj.movs.forEach(m => (m.usado = true)); l.casada = true;
+        itens.push({ ...it, situacao: 'conciliar', tipo: 'C', nivel: sj.nivel, confianca: sj.conf, selecionado: sj.conf === 'media', ja_baixado: true, movs: sj.movs,
+          motivo: `${sj.como} (titulos ja baixados no Mega: so conciliar, sem nova baixa)` });
+        continue;
+      }
     }
     // 5) titulos em aberto
     const tipo = l.nat === 'D' ? 'P' : 'R';
@@ -1027,7 +1116,13 @@ export default async function baixarConciliarRoutes(app) {
       if (!filtrado && dias(q.venc_fim, q.venc_ini) > 120) return reply.code(400).send({ error: 'periodo', message: 'Periodo de vencimento de no maximo 120 dias sem filtro: informe o documento ou o cliente para buscar em qualquer periodo.' });
     }
     const valor = x => (x == null || x === '' || !Number.isFinite(Number(x)) ? null : Number(x));
-    return buscarTitulos({ tipo, org, lanctos, venc_ini: q.venc_ini, venc_fim: q.venc_fim, nome: q.nome, doc: q.doc, fil: num(q.fil) || null, vmin: valor(q.vmin), vmax: valor(q.vmax) });
+    // [30/11/2026] com a conta e a data da linha (tela de busca), devolve tambem os lancamentos ja baixados e nao conciliados (so conciliar)
+    const comBaixados = !lanctos.length && num(q.conta) > 0 && ehData(q.data);
+    const [r, baixados] = await Promise.all([
+      buscarTitulos({ tipo, org, lanctos, venc_ini: q.venc_ini, venc_fim: q.venc_fim, nome: q.nome, doc: q.doc, fil: num(q.fil) || null, vmin: valor(q.vmin), vmax: valor(q.vmax) }),
+      comBaixados ? buscarBaixados({ tipo, org, conta: num(q.conta), data: q.data, nome: q.nome, doc: q.doc, fil: num(q.fil) || null }) : null,
+    ]);
+    return baixados ? { ...r, baixados } : r;
   });
 
   // [28/10/2026] cliente (C) ou fornecedor (F) para o adiantamento pelo extrato: nome, fantasia ou CNPJ, ate 30. So leitura.

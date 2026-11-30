@@ -629,8 +629,8 @@ export default function BaixarConciliar() {
       )}
       {modal?.tipo === 'encargos' && <EncargosModal modal={modal} setModal={setModal} onSalvar={salvarEncargos} />}
       {modal?.tipo === 'pedido' && <EncargosModal modal={modal} setModal={setModal} pedido onPedir={pedirLiberacao} rodando={rodando} />}
-      {modal?.tipo === 'buscar' && <BuscaTitulos item={modal.item} usados={new Set(itens.filter(i => i.id !== modal.item.id).flatMap(i => (i.titulos || []).map(t => t.lancto)))}
-        onUsar={sel => usarTitulos(modal.item, sel)} onClose={() => setModal(null)} />}
+      {modal?.tipo === 'buscar' && <BuscaTitulos item={modal.item} conta={conta} usados={new Set(itens.filter(i => i.id !== modal.item.id).flatMap(i => (i.titulos || []).map(t => t.lancto)))}
+        onUsar={sel => usarTitulos(modal.item, sel)} onConciliar={movs => { const it = modal.item; setModal(null); conciliarEscolhidos(it, movs); }} onClose={() => setModal(null)} />}
       {modal?.tipo === 'lancar' && <LancarModal modal={modal} setModal={setModal} onUsar={usarLanc} conta={conta} />}
       {modal?.tipo === 'ignorar' && (
         <Modal titulo="Ignorar esta linha do extrato?" onClose={() => setModal(null)} acoes={<><button className="btn-ghost" onClick={() => setModal(null)}>Voltar</button><button className="btn-prim" disabled={rodando || !modal.motivo.trim()} onClick={() => ignorar(modal.item, modal.motivo.trim())}>Ignorar</button></>}>
@@ -746,12 +746,16 @@ function LancarModal({ modal, setModal, onUsar, conta }) {
 // ---------------------------------------------------------------------------------------------------- [28/10/2026] painel de busca
 // Pedido do Alexandre: "abra uma caixa permitindo filtrar por data, nome e valor o contas a pagar que consta no Mega" (banco agrupa títulos,
 // nome diferente) e "títulos bloqueados aparecem mas com a informação de bloqueado e a caixa de seleção desligada até que seja aprovado".
-function BuscaTitulos({ item, usados, onUsar, onClose }) {
+// [30/11/2026] + "Já baixados no Mega: só conciliar" (Alexandre): lançamentos da conta já feitos e não conciliados, achados pelo título que
+// baixaram. Marcar título em aberto e marcar lançamento se excluem: ou baixa, ou só concilia. Conciliar exige a soma = valor do banco.
+function BuscaTitulos({ item, conta, usados, onUsar, onConciliar, onClose }) {
   const pagar = item.tipo === 'P', banco = r2(item.valor_banco);
   const [f, setF] = useState({ venc_ini: somaDias(item.data, -5), venc_fim: somaDias(item.data, 5), nome: '', doc: '', fil: '', modo: 'qualquer', valor: '', vmax: '' });
   const [lista, setLista] = useState(null);
   const [mais, setMais] = useState(false);
   const [sel, setSel] = useState(new Map());          // lancto -> título
+  const [baixados, setBaixados] = useState(null);      // lançamentos já baixados e não conciliados
+  const [selB, setSelB] = useState(new Map());        // lancto -> lançamento
   const [carregando, setCarregando] = useState(false);
   const [aviso, setAviso] = useState('');
   const num = v => Number(String(v || '').replace(/\./g, '').replace(',', '.'));
@@ -760,27 +764,35 @@ function BuscaTitulos({ item, usados, onUsar, onClose }) {
     const v = num(f.valor), vx = num(f.vmax);
     const faixa = f.modo === 'exato' && v > 0 ? { vmin: v, vmax: v } : f.modo === 'faixa' ? { vmin: v > 0 ? v : '', vmax: vx > 0 ? vx : '' } : {};
     try {
-      const r = await api.bxcTitulos({ tipo: item.tipo, org: item.org, venc_ini: f.venc_ini, venc_fim: f.venc_fim, nome: f.nome.trim(), doc: f.doc.trim(), fil: f.fil.trim(), ...faixa });
-      setLista(r.titulos || []); setMais(!!r.mais);
-    } catch (e) { setAviso(e.detalhe || e.message || 'Falha ao consultar o Mega.'); setLista([]); }
+      const r = await api.bxcTitulos({ tipo: item.tipo, org: item.org, conta, data: item.data, venc_ini: f.venc_ini, venc_fim: f.venc_fim, nome: f.nome.trim(), doc: f.doc.trim(), fil: f.fil.trim(), ...faixa });
+      setLista(r.titulos || []); setMais(!!r.mais); setBaixados(r.baixados || []);
+      setSelB(m => new Map([...m].filter(([k]) => (r.baixados || []).some(b => b.lancto === k))));
+    } catch (e) { setAviso(e.detalhe || e.message || 'Falha ao consultar o Mega.'); setLista([]); setBaixados([]); }
     setCarregando(false);
   }
   useEffect(() => { filtrar(); }, []);
   const marcaveis = (lista || []).filter(t => !t.bloqueio);
   const soma = r2([...sel.values()].reduce((s, t) => s + Number(t.saldo || 0), 0)), dif = r2(banco - soma);
-  const alterna = t => setSel(m => { const n = new Map(m); n.has(t.lancto) ? n.delete(t.lancto) : n.set(t.lancto, t); return n; });
+  const alterna = t => { setSelB(new Map()); setSel(m => { const n = new Map(m); n.has(t.lancto) ? n.delete(t.lancto) : n.set(t.lancto, t); return n; }); };
+  const alternaB = b => { setSel(new Map()); setSelB(m => { const n = new Map(m); n.has(b.lancto) ? n.delete(b.lancto) : n.set(b.lancto, b); return n; }); };
+  const somaB = r2([...selB.values()].reduce((s, b) => s + Number(b.vl || 0), 0)), fechaB = selB.size > 0 && Math.abs(r2(banco - somaB)) < 0.005;
   function acharCombinacao() {
+    // [30/11/2026] primeiro os já baixados: se eles fecham o valor, a linha é só conciliação (não baixar de novo)
+    const subB = (baixados || []).length ? subconjunto((baixados || []).map(b => ({ ...b, saldo: b.vl })), banco) : null;
+    if (subB) { setSel(new Map()); setSelB(new Map(subB.map(b => [b.lancto, b]))); setAviso(''); return; }
     const sub = subconjunto(marcaveis, banco);
-    if (sub) { setSel(new Map(sub.map(t => [t.lancto, t]))); setAviso(''); }
+    if (sub) { setSelB(new Map()); setSel(new Map(sub.map(t => [t.lancto, t]))); setAviso(''); }
     else setAviso(`Nenhuma combinação de até 6 títulos da lista soma ${fmt(banco)}. Ajuste os filtros ou marque à mão.`);
   }
   const enter = e => { if (e.key === 'Enter') filtrar(); };
   const txtDif = Math.abs(dif) < 0.005 ? 'fecha com o banco' : dif > 0 ? `faltam ${fmt(dif)} (vira juros no último título: edite ou peça liberação)` : `sobram ${fmt(-dif)} (o último título fica com saldo)`;
   return (
     <Modal largura="max-w-4xl" titulo={`Buscar no contas a ${pagar ? 'pagar' : 'receber'}`} onClose={onClose} acoes={<>
-      <button className="btn-ghost mr-auto" disabled={carregando || !marcaveis.length} onClick={acharCombinacao}><Sparkles size={15} /> Achar combinação</button>
+      <button className="btn-ghost mr-auto" disabled={carregando || (!marcaveis.length && !(baixados || []).length)} onClick={acharCombinacao}><Sparkles size={15} /> Achar combinação</button>
       <button className="btn-ghost" onClick={onClose}>Cancelar</button>
-      <button className="btn-prim" disabled={!sel.size} onClick={() => onUsar([...sel.values()])}><CheckCircle2 size={15} /> Usar {sel.size > 1 ? `estes ${sel.size} títulos` : 'este título'}</button>
+      {selB.size > 0
+        ? <button className="btn-prim" disabled={!fechaB} title={fechaB ? '' : 'A soma dos lançamentos marcados tem que ser igual ao valor do banco'} onClick={() => onConciliar([...selB.values()])}><Link2 size={15} /> Conciliar com {selB.size > 1 ? `estes ${selB.size} lançamentos` : 'este lançamento'}</button>
+        : <button className="btn-prim" disabled={!sel.size} onClick={() => onUsar([...sel.values()])}><CheckCircle2 size={15} /> Usar {sel.size > 1 ? `estes ${sel.size} títulos` : 'este título'}</button>}
     </>}>
       <div className="text-xs text-gray-400 flex flex-wrap gap-x-4">
         <span>{fmtBr(item.data)} · {item.linhas?.[0]?.historico}</span>
@@ -797,6 +809,23 @@ function BuscaTitulos({ item, usados, onUsar, onClose }) {
         {f.modo === 'faixa' && <label className="text-[11px] text-gray-500 col-span-1">até<input className="input py-1.5 mt-1 text-right" inputMode="decimal" placeholder="0,00" value={f.vmax} onKeyDown={enter} onChange={e => setF({ ...f, vmax: e.target.value })} /></label>}
         <button className="btn-prim py-1.5 col-span-1" disabled={carregando} onClick={filtrar}>{carregando ? <Loader2 size={15} className="animate-spin" /> : <Search size={15} />} Filtrar</button>
       </div>
+      {(baixados || []).length > 0 && <div className="border border-emerald-700/40 rounded-xl">
+        <div className="px-3 py-2 text-[11px] uppercase tracking-wider text-emerald-300 border-b border-emerald-800/40">Já baixados no Mega: só conciliar ({fmtN(baixados.length)}) <span className="normal-case tracking-normal text-gray-500">· lançamentos desta conta perto de {fmtBr(item.data)}, ainda não conciliados; o filtro de valor não vale aqui</span></div>
+        <div className="max-h-[22vh] overflow-y-auto">{baixados.map(b => {
+          const on = selB.has(b.lancto);
+          return (
+            <label key={`${b.org}.${b.seq}.${b.lancto}`} className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 border-b border-ink-800 last:border-0 cursor-pointer hover:bg-ink-800/60 ${on ? 'bg-emerald-900/20' : ''}`}>
+              <input type="checkbox" className="accent-emerald-500 w-4 h-4" checked={on} onChange={() => alternaB(b)} />
+              <span className="font-mono text-gray-500 text-xs">{fmtBr(b.data)}</span>
+              <span className="text-gray-100 truncate max-w-[240px]" title={b.contraparte}>{b.contraparte || '(sem título)'}</span>
+              <span className="text-gray-400 text-xs">{b.tpd} {b.doc} · lanç. {b.lancto}</span>
+              <span className="text-gray-500 text-xs truncate max-w-[220px]" title={b.titulos.map(t => `${t.doc}/${t.parcela}`).join(', ')}>baixou {b.titulos.map(t => `${t.doc}/${t.parcela}`).join(', ')}</span>
+              <span className="ml-auto font-mono text-gray-200">{fmt(b.vl)}</span>
+            </label>);
+        })}</div>
+        {selB.size > 0 && <div className="px-3 py-1.5 text-xs border-t border-emerald-800/40 flex gap-4"><span>marcados <b className="text-gray-200">{fmtN(selB.size)}</b></span><span>soma <b className="text-gray-200 font-mono">{fmt(somaB)}</b></span>
+          <span className={fechaB ? 'text-emerald-300' : 'text-amber-300'}>{fechaB ? 'fecha com o banco: só concilia, não baixa nada' : `diferença ${fmt(Math.abs(r2(banco - somaB)))} para o banco`}</span></div>}
+      </div>}
       <div className="border border-ink-700 rounded-xl max-h-[36vh] md:max-h-[46vh] overflow-y-auto">
         {lista === null ? <div className="p-4 text-gray-500 flex items-center gap-2"><Loader2 size={15} className="animate-spin" /> consultando o Mega…</div>
           : !lista.length ? <div className="p-4 text-gray-500">Nenhum título em aberto com esses filtros.</div>

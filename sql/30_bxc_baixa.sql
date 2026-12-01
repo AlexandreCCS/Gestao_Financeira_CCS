@@ -419,6 +419,23 @@ BEGIN
             IF NOT W_RECEBER AND TITS(I).ACAO_BX = 513 AND (TITS(I).JUROS > 0 OR TITS(I).DESCO > 0) THEN
                 RAISE_APPLICATION_ERROR(-20100, 'Titulo ' || W_DOCT || ' e provisao de adiantamento: baixe sem juros e sem desconto.');
             END IF;
+            /* [01/12/2026] TRAVA: titulo a pagar com PIS/COFINS/CSLL retidos NA BAIXA (aliquota no FIN_FATURAPAGAR) - o Mega gera o 510 retido
+               (CONTSOCRET) e a AP CONTSOC da Receita; o Gestor ainda nao. Ate entrar a baixa com retencao, baixar pela tela do Mega. */
+            IF NOT W_RECEBER THEN
+                DECLARE W_PCC NUMBER;
+                BEGIN
+                    SELECT NVL(MAX(NVL(F.FPA_RE_ALIQUOTAPIS, 0) + NVL(F.FPA_RE_ALIQUOTACOFINS, 0) + NVL(F.FPA_RE_ALIQUOTACSLL, 0)), 0) INTO W_PCC
+                      FROM MEGA.FIN_CONTASPAGAR C, MEGA.FIN_FATURAPAGAR F
+                     WHERE C.ORG_IN_CODIGO = P_ORG AND C.MOV_TAB_IN_CODIGO = C_MOV_TAB AND C.MOV_SEQ_IN_CODIGO = T.MOV_SEQ_IN_CODIGO AND C.MOV_IN_NUMLANCTO = T.MOV_IN_NUMLANCTO
+                       AND F.ORG_TAB_IN_CODIGO = C.ORG_TAB_IN_CODIGO AND F.ORG_PAD_IN_CODIGO = C.ORG_PAD_IN_CODIGO AND F.ORG_IN_CODIGO = C.ORG_IN_CODIGO AND F.ORG_TAU_ST_CODIGO = C.ORG_TAU_ST_CODIGO
+                       AND F.AGN_TAB_IN_CODIGO = C.AGN_TAB_IN_CODIGO AND F.AGN_PAD_IN_CODIGO = C.AGN_PAD_IN_CODIGO AND F.AGN_IN_CODIGO = C.AGN_IN_CODIGO AND F.AGN_TAU_ST_CODIGO = C.AGN_TAU_ST_CODIGO
+                       AND F.FPA_TPD_ST_CODIGO = C.FPA_TPD_ST_CODIGO AND F.SER_TAB_IN_CODIGO = C.SER_TAB_IN_CODIGO AND F.SER_ST_CODIGO = C.SER_ST_CODIGO AND F.SER_IN_SEQUENCIA = C.SER_IN_SEQUENCIA
+                       AND F.FPA_IN_NUMERO = C.FPA_IN_NUMERO AND F.FPA_IN_CONTADOR = C.FPA_IN_CONTADOR;
+                    IF W_PCC > 0 THEN
+                        RAISE_APPLICATION_ERROR(-20100, 'Titulo ' || W_DOCT || ' tem retencao de PIS/COFINS/CSLL na baixa: baixe pela tela do Mega (o Gestor ainda nao gera a AP do imposto).');
+                    END IF;
+                END;
+            END IF;
             IF W_FIL IS NULL THEN W_FIL := T.FIL_IN_CODIGO; END IF;
             /* dinheiro que saiu/entrou no banco = principal + juros + multa; o desconto so reduz o titulo (titulo quita VALOR + DESCO) */
             W_TOTAL := W_TOTAL + TITS(I).VALOR + TITS(I).JUROS + TITS(I).MULTA;

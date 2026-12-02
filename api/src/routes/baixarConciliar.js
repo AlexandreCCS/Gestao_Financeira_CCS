@@ -724,10 +724,16 @@ export async function motor(agn, filtro = {}) {
       // a soma automatica so com tipo compativel; a lista manual (c) mostra todos. Deposito da REDE: sem soma automatica (parcelas de cartao do
       // cliente generico fecham por coincidencia); o caminho certo e a Conciliacao de Cartao (deposito montado pelo arquivo da Rede).
       const rede = /^REDE\b/i.test(l.hist || '');
-      const poolAuto = rede ? [] : pool.filter(m => compativelLoja(l, m));
+      // [02/12/2026] fora da soma automatica: lancamento que tem linha PROPRIA do banco com o mesmo valor (como no 4c). Caso 21725 em 30/11:
+      // "PIX TRANSF APARECI28/11" (694) somava o 704 "PIX ITAU DIA 30/11/2026" de 455, par 1x1 de "PIX TRANSF AMANDA 28/11" (455), que
+      // ficou com 5 baixas de CONSUMIDOR FINAL de 25 a 28/11. As linhas vao da maior para a menor; a menor ainda nao tinha passado pelo passo 3.
+      const temLinhaPropria = m => rivaisPool.some(o => o.cba !== l.cba && !o.casada && o.nat === l.nat && Math.abs(o.vl - m.vl) < 0.005 && Math.abs(dias(o.data, m.data)) <= P.janela);
+      const poolAuto = rede ? [] : pool.filter(m => compativelLoja(l, m) && !temLinhaPropria(m));
       let achado = null, conf = null, como = '';
       const porCli = new Map();
-      for (const m of poolAuto) if (m.cp_agn) { if (!porCli.has(m.cp_agn)) porCli.set(m.cp_agn, []); porCli.get(m.cp_agn).push(m); }
+      // [02/12/2026] CONSUMIDOR FINAL (cliente generico da loja) nao e "mesmo cliente": dezenas de baixas de dias diferentes fecham qualquer valor
+      // por coincidencia. Ele so entra na soma do mesmo dia (b), desmarcada.
+      for (const m of poolAuto) if (m.cp_agn && !/CONSUMIDOR/i.test(m.contraparte || '')) { if (!porCli.has(m.cp_agn)) porCli.set(m.cp_agn, []); porCli.get(m.cp_agn).push(m); }
       const fechamCli = [];
       for (const g of porCli.values()) {
         if (g.length < 2 || g.length > 40) continue;

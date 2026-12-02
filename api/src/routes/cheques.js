@@ -73,13 +73,14 @@ export default async function chequesRoutes(app) {
     if (!temModulo(req.user, MOD)) return nega(reply);
     const q = ascii(req.query?.q || '', 60).toUpperCase();
     if (q.length < 2) return { itens: [] };
+    const tau = req.query?.tau === 'F' ? 'F' : 'C';   // C = cliente (padrao) | F = fornecedor (pagamento com cheque, F3)
     const cod = /^\d+$/.test(q) ? Number(q) : null;
     const dig = q.replace(/\D/g, '');
     const rows = await megaQuery(`
       SELECT A.AGN_IN_CODIGO ID, SUBSTR(A.AGN_ST_NOME, 1, 60) NOME, SUBSTR(A.AGN_ST_FANTASIA, 1, 40) FANT, A.AGN_ST_CGC CGC
         FROM MEGA.GLO_AGENTES A
        WHERE A.AGN_TAB_IN_CODIGO = 53 AND A.AGN_PAD_IN_CODIGO = 1
-         AND EXISTS (SELECT 1 FROM MEGA.GLO_AGENTES_ID I WHERE I.AGN_TAB_IN_CODIGO = 53 AND I.AGN_IN_CODIGO = A.AGN_IN_CODIGO AND I.AGN_TAU_ST_CODIGO = 'C')
+         AND EXISTS (SELECT 1 FROM MEGA.GLO_AGENTES_ID I WHERE I.AGN_TAB_IN_CODIGO = 53 AND I.AGN_IN_CODIGO = A.AGN_IN_CODIGO AND I.AGN_TAU_ST_CODIGO = '${tau}')
          AND (UPPER(A.AGN_ST_NOME) LIKE '%${q}%' OR UPPER(A.AGN_ST_FANTASIA) LIKE '%${q}%'
               ${cod ? `OR A.AGN_IN_CODIGO = ${cod}` : ''} ${dig.length >= 5 ? `OR REPLACE(REPLACE(REPLACE(A.AGN_ST_CGC, '.', ''), '/', ''), '-', '') LIKE '%${dig}%'` : ''})
        ORDER BY CASE WHEN UPPER(A.AGN_ST_NOME) LIKE '${q}%' THEN 0 ELSE 1 END, A.AGN_ST_NOME
@@ -98,7 +99,9 @@ export default async function chequesRoutes(app) {
     if (p.agn) w.push(`V.AGN = ${num(p.agn)}`);
     if (isoDate(p.pre_de)) w.push(`V.DT_PRE >= ${dt(p.pre_de)}`);
     if (isoDate(p.pre_ate)) w.push(`V.DT_PRE <= ${dt(p.pre_ate)}`);
-    if (p.com_saldo === '1') w.push(`V.SALDO_PAG > 0`);
+    if (p.com_saldo === '1' || p.com_saldo === 'P') w.push(`V.SALDO_PAG > 0`);
+    if (p.com_saldo === 'R') w.push(`V.SALDO_REC > 0`);
+    if (p.status) w.push(`V.STATUS = '${p.status === 'D' ? 'D' : 'B'}'`);
     if (p.seq) w.push(`V.SEQ = ${num(p.seq)}`);
     const q = ascii(p.q || '', 60).toUpperCase();
     if (q) {
@@ -135,6 +138,75 @@ export default async function chequesRoutes(app) {
       devolvidos: devol.map(r => ({ devol: r.DEVOL, n: num(r.N), valor: num(r.V), saldo_pag: num(r.SP) })),
       hoje: new Date().toISOString().slice(0, 10),
     };
+  });
+
+  // -------- titulos em aberto para baixar (R) ou pagar (P) com cheque (F2/F3). Todas as organizacoes do agente: a rotina do Mega
+  // (CCS_P_BAIXA_CHEQUE.F_ORG_TITULO) escolhe o titulo pela chave tab/seq/lancto, e o cliente da industria tem titulos na org 10.
+  app.get('/cheques/titulos', guard, async (req, reply) => {
+    if (!temModulo(req.user, MOD)) return nega(reply);
+    const p = req.query || {}; const tipo = p.tipo === 'P' ? 'P' : 'R'; const agn = num(p.agn); const doc = ascii(p.doc || '', 30).toUpperCase();
+    if (!agn && doc.length < 2) return reply.code(400).send({ error: 'busca', message: 'Informe o agente ou o numero do documento.' });
+    const w = [`NVL(A.SALDO_EM_ABERTO, 0) > 0`];
+    if (agn) w.push(`A.AGN_IN_CODIGO = ${agn}`);
+    if (doc) w.push(`UPPER(A.MOV_ST_DOCUMENTO) LIKE '${doc}%'`);
+    if (num(p.org)) w.push(`A.ORG_IN_CODIGO = ${num(p.org)}`);
+    const rows = tipo === 'R'
+      ? await megaQuery(`
+        SELECT A.ORG_IN_CODIGO ORG, A.FIL_IN_CODIGO FIL, A.MOV_TAB_IN_CODIGO TAB, A.MOV_SEQ_IN_CODIGO MSEQ, A.MOV_IN_NUMLANCTO LANC, A.MOV_ST_DOCUMENTO DOC, A.MOV_ST_PARCELA PARC,
+               A.TPD_ST_CODIGO TPD, A.AGN_IN_CODIGO AGN, NVL(G.AGN_ST_NOME, G.AGN_ST_FANTASIA) NOME, TO_CHAR(A.MOV_DT_DATADOCTO,'YYYY-MM-DD') EMISSAO, TO_CHAR(A.MOV_DT_VENCTO,'YYYY-MM-DD') VENC,
+               TO_CHAR(A.MOV_DT_PRORROGADO,'YYYY-MM-DD') PRORR, A.MOV_RE_VALOR VALOR, A.SALDO_EM_ABERTO SALDO, SUBSTR(NVL(A.HCOB_ST_DESCRICAO, ''), 1, 40) FORMA, 'S' RECON, 0 PCC
+          FROM MEGA.FIN_VW_CONTASRECEBER A, MEGA.GLO_AGENTES G
+         WHERE ${w.join(' AND ')} AND G.AGN_TAB_IN_CODIGO (+) = 53 AND G.AGN_PAD_IN_CODIGO (+) = 1 AND G.AGN_IN_CODIGO (+) = A.AGN_IN_CODIGO
+         ORDER BY NVL(A.MOV_DT_PRORROGADO, A.MOV_DT_VENCTO), A.MOV_ST_DOCUMENTO, A.MOV_ST_PARCELA
+         FETCH FIRST 200 ROWS ONLY`)
+      : await megaQuery(`
+        SELECT A.ORG_IN_CODIGO ORG, A.FIL_IN_CODIGO FIL, A.MOV_TAB_IN_CODIGO TAB, A.MOV_SEQ_IN_CODIGO MSEQ, A.MOV_IN_NUMLANCTO LANC, A.MOV_ST_DOCUMENTO DOC, A.MOV_ST_PARCELA PARC,
+               A.TPD_ST_CODIGO TPD, A.AGN_IN_CODIGO AGN, NVL(G.AGN_ST_NOME, G.AGN_ST_FANTASIA) NOME, TO_CHAR(A.MOV_DT_DATADOCTO,'YYYY-MM-DD') EMISSAO, TO_CHAR(A.MOV_DT_VENCTO,'YYYY-MM-DD') VENC,
+               TO_CHAR(A.MOV_DT_PRORROGADO,'YYYY-MM-DD') PRORR, A.MOV_RE_VALOR VALOR, A.SALDO_EM_ABERTO SALDO, '' FORMA, NVL(A.MOV_BO_TITRECONHECIDO, 'N') RECON,
+               (SELECT NVL(SUM(NVL(F.FPA_RE_ALIQUOTAPIS, 0) + NVL(F.FPA_RE_ALIQUOTACOFINS, 0) + NVL(F.FPA_RE_ALIQUOTACSLL, 0)), 0)
+                  FROM MEGA.FIN_CONTASPAGAR C, MEGA.FIN_FATURAPAGAR F
+                 WHERE C.ORG_IN_CODIGO = A.ORG_IN_CODIGO AND C.MOV_TAB_IN_CODIGO = A.MOV_TAB_IN_CODIGO AND C.MOV_SEQ_IN_CODIGO = A.MOV_SEQ_IN_CODIGO AND C.MOV_IN_NUMLANCTO = A.MOV_IN_NUMLANCTO
+                   AND F.ORG_TAB_IN_CODIGO = C.ORG_TAB_IN_CODIGO AND F.ORG_PAD_IN_CODIGO = C.ORG_PAD_IN_CODIGO AND F.ORG_IN_CODIGO = C.ORG_IN_CODIGO AND F.ORG_TAU_ST_CODIGO = C.ORG_TAU_ST_CODIGO
+                   AND F.AGN_TAB_IN_CODIGO = C.AGN_TAB_IN_CODIGO AND F.AGN_PAD_IN_CODIGO = C.AGN_PAD_IN_CODIGO AND F.AGN_IN_CODIGO = C.AGN_IN_CODIGO AND F.AGN_TAU_ST_CODIGO = C.AGN_TAU_ST_CODIGO
+                   AND F.FPA_TPD_ST_CODIGO = C.FPA_TPD_ST_CODIGO AND F.SER_TAB_IN_CODIGO = C.SER_TAB_IN_CODIGO AND F.SER_ST_CODIGO = C.SER_ST_CODIGO AND F.SER_IN_SEQUENCIA = C.SER_IN_SEQUENCIA
+                   AND F.FPA_IN_NUMERO = C.FPA_IN_NUMERO AND F.FPA_IN_CONTADOR = C.FPA_IN_CONTADOR) PCC
+          FROM MEGA.FIN_VW_CONTASPAGAR A, MEGA.GLO_AGENTES G
+         WHERE ${w.join(' AND ')} AND G.AGN_TAB_IN_CODIGO (+) = 53 AND G.AGN_PAD_IN_CODIGO (+) = 1 AND G.AGN_IN_CODIGO (+) = A.AGN_IN_CODIGO
+         ORDER BY NVL(A.MOV_DT_PRORROGADO, A.MOV_DT_VENCTO), A.MOV_ST_DOCUMENTO, A.MOV_ST_PARCELA
+         FETCH FIRST 200 ROWS ONLY`);
+    return { tipo, itens: rows.map(r => ({ org: num(r.ORG), fil: num(r.FIL), tab: num(r.TAB), mseq: num(r.MSEQ), lanc: num(r.LANC), doc: r.DOC || '', parcela: r.PARC || '', tpd: r.TPD || '',
+      agn: num(r.AGN), nome: r.NOME || '', emissao: r.EMISSAO, venc: r.VENC, prorrogado: r.PRORR || null, valor: num(r.VALOR), saldo: num(r.SALDO), forma: r.FORMA || '',
+      reconhecido: r.RECON === 'S', pcc: num(r.PCC) > 0 })) };
+  });
+
+  // -------- baixa do contas a receber (R) / pagamento do contas a pagar (P) com cheque: CCS_P_GFIN_CHQ_BAIXA (sql/53) -> CCS_P_BAIXA_CHEQUE do Mega
+  app.post('/cheques/baixa', { ...guard, schema: { body: { type: 'object', required: ['tipo', 'org', 'fil', 'itens'], properties: {
+      tipo: { type: 'string', enum: ['R', 'P'] }, org: { type: 'integer' }, fil: { type: 'integer' }, data: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, simular: { type: 'boolean' },
+      itens: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', required: ['seq', 'lanc', 'valor'], properties: {
+        seq: { type: 'integer', minimum: 1 }, tab: { type: 'integer' }, mseq: { type: 'integer' }, lanc: { type: 'integer', minimum: 1 }, valor: { type: 'number', exclusiveMinimum: 0 } } } } } } } },
+    async (req, reply) => {
+      if (!temModulo(req.user, MOD)) return nega(reply);
+      const b = req.body; const c = ctxDe(req);
+      const itens = b.itens.map(i => `${num(i.seq)}:${i.tab ? num(i.tab) : 352}:${i.mseq ? num(i.mseq) : ''}:${num(i.lanc)}:${num(i.valor).toFixed(2)}`).join(';');
+      const tok = token();
+      await megaExec(`BEGIN MEGA.CCS_P_GFIN_CHQ_BAIXA('${tok}', '${b.tipo}', ${num(b.org)}, ${num(b.fil)}, ${b.tipo === 'P' ? dt(b.data) : 'NULL'}, '${itens}', ${c.usu}, '${c.login}', '${b.simular ? 'S' : 'N'}'); END;`);
+      const r = await resultado(tok);
+      const tit = r.log_id ? await megaQuery(`SELECT T.CUS_IN_SEQUENCIA SEQ, T.MOV_ST_DOCUMENTO DOC, T.MOV_ST_PARCELA PARC, T.ORG_IN_CODIGO ORG, T.LGT_RE_VALOR VALOR, T.LANCTO_BAIXA REF, T.ACAOM_IN_SEQUENCIA ACAOM FROM MEGA.CCS_TB_GFIN_CHQ_LOG_TIT T WHERE T.LOG_IN_CODIGO = ${r.log_id} ORDER BY T.LGT_IN_CODIGO`) : [];
+      return { ...r, titulos: tit.map(t => ({ seq: num(t.SEQ), doc: t.DOC, parcela: t.PARC, org: num(t.ORG), valor: num(t.VALOR), baixa: t.REF ? num(t.REF) : null, acaom: t.ACAOM ? num(t.ACAOM) : null })) };
+    });
+
+  // -------- historico das baixas/pagamentos feitos pelo Gestor
+  app.get('/cheques/baixas', guard, async (req, reply) => {
+    if (!temModulo(req.user, MOD)) return nega(reply);
+    const tipo = req.query?.tipo === 'P' ? 'PAGA_CP' : 'BAIXA_CR'; const dias = Math.min(Math.max(num(req.query?.dias) || 30, 1), 365);
+    const rows = await megaQuery(`
+      SELECT L.LOG_IN_CODIGO ID, L.LOG_CH_STATUS ST, TO_CHAR(L.LOG_DT_INCLUSAO,'YYYY-MM-DD HH24:MI') DT, L.USU_ST_LOGIN LOGIN, L.FIL_IN_CODIGO FIL, L.LOG_RE_VALOR VALOR, L.CHEQR_IN_CTRLBAIXA CTRL, SUBSTR(L.LOG_ST_MENSAGEM, 1, 300) MSG,
+             (SELECT COUNT(*) FROM MEGA.CCS_TB_GFIN_CHQ_LOG_TIT T WHERE T.LOG_IN_CODIGO = L.LOG_IN_CODIGO) QT,
+             (SELECT LISTAGG(T.CUS_IN_SEQUENCIA || '>' || T.MOV_ST_DOCUMENTO || '-' || T.MOV_ST_PARCELA || '=' || T.LGT_RE_VALOR, '; ') WITHIN GROUP (ORDER BY T.LGT_IN_CODIGO) FROM MEGA.CCS_TB_GFIN_CHQ_LOG_TIT T WHERE T.LOG_IN_CODIGO = L.LOG_IN_CODIGO) ITENS
+        FROM MEGA.CCS_TB_GFIN_CHQ_LOG L
+       WHERE L.LOG_ST_ACAO = '${tipo}' AND L.LOG_CH_STATUS IN ('B', 'E') AND L.LOG_DT_INCLUSAO >= TRUNC(SYSDATE) - ${dias}
+       ORDER BY L.LOG_IN_CODIGO DESC FETCH FIRST 200 ROWS ONLY`);
+    return { itens: rows.map(r => ({ id: num(r.ID), status: r.ST, dt: r.DT, login: r.LOGIN || '', fil: num(r.FIL), valor: num(r.VALOR), ctrl: r.CTRL ? num(r.CTRL) : null, mensagem: r.MSG || '', qt: num(r.QT), itens: r.ITENS || '' })) };
   });
 
   // -------- detalhe

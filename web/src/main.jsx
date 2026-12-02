@@ -36,6 +36,7 @@ import BiFaturamento from './pages/bi/Faturamento.jsx';
 // [02/12/2026 - Alexandre Carvalho] modulo Cheques (customizacao do Mega no Gestor, sql/52)
 import Cheques from './pages/cheques/Cheques.jsx';
 import PainelCheques from './pages/cheques/PainelCheques.jsx';
+import BaixaCheques from './pages/cheques/BaixaCheques.jsx';   // [02/12/2026] F2 baixar CR / F3 pagar CP com cheque (mesma tela, tipo R/P)
 // [30/10/2026 - Alexandre Carvalho] Frete > 2a aprovacao (fluxo novo do frete)
 import AprovacaoFrete from './pages/frete/AprovacaoFrete.jsx';
 import Shell         from './components/Shell.jsx';
@@ -122,6 +123,8 @@ createRoot(document.getElementById('root')).render(
       {/* [02/12/2026 - Alexandre Carvalho] modulo Cheques: permissao propria CHEQUES (sql/52) */}
       <Route path="/cheques"        element={<Protect modulo="CHEQUES"><Cheques /></Protect>} />
       <Route path="/cheques/painel" element={<Protect modulo="CHEQUES"><PainelCheques /></Protect>} />
+      <Route path="/cheques/baixar-cr" element={<Protect modulo="CHEQUES"><BaixaCheques tipo="R" /></Protect>} />
+      <Route path="/cheques/pagar-cp"  element={<Protect modulo="CHEQUES"><BaixaCheques tipo="P" /></Protect>} />
       <Route path="/admin"        element={<Protect adminOnly><AdminUsuarios /></Protect>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

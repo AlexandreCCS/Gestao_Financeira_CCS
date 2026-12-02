@@ -90,8 +90,10 @@ export const MODULOS = {
     label: 'Cheques',
     rota:  '/cheques',
     submenus: [
-      { rota: '/cheques',        label: 'Cheques' },
-      { rota: '/cheques/painel', label: 'Posição de cheques' },
+      { rota: '/cheques',           label: 'Cheques' },
+      { rota: '/cheques/painel',    label: 'Posição de cheques' },
+      { rota: '/cheques/baixar-cr', label: 'Baixar contas a receber' },
+      { rota: '/cheques/pagar-cp',  label: 'Pagar contas a pagar (repasse)' },
     ],
   },
   // [25/10/2026 - Alexandre Carvalho] Liberacao de Encargos: permissao PROPRIA (sql/29, modulo LIBERA_ENCARGOS; Odette a

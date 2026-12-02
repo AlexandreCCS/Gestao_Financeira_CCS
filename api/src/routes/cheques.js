@@ -209,6 +209,63 @@ export default async function chequesRoutes(app) {
     return { itens: rows.map(r => ({ id: num(r.ID), status: r.ST, dt: r.DT, login: r.LOGIN || '', fil: num(r.FIL), valor: num(r.VALOR), ctrl: r.CTRL ? num(r.CTRL) : null, mensagem: r.MSG || '', qt: num(r.QT), itens: r.ITENS || '' })) };
   });
 
+  // -------- F4 deposito em conta propria: contas ativas do Gestor, lotes, criar, desfazer (sql/54; CHQ_DEP_MODO 0 = so registro)
+  app.get('/cheques/contas', guard, async (req, reply) => {
+    if (!temModulo(req.user, MOD)) return nega(reply);
+    const rows = await megaQuery(`
+      SELECT K.AGN_IN_CODIGO AGN, K.FIL_IN_CODIGO FIL, (SELECT SUBSTR(MAX(A.AGN_ST_NOME), 1, 60) FROM MEGA.GLO_AGENTES A WHERE A.AGN_TAB_IN_CODIGO = 53 AND A.AGN_PAD_IN_CODIGO = 1 AND A.AGN_IN_CODIGO = K.AGN_IN_CODIGO) NOME
+        FROM MEGA.CCS_TB_GFIN_BXC_CONTA K WHERE K.CTA_CH_ATIVA = 'S' ORDER BY K.FIL_IN_CODIGO, K.AGN_IN_CODIGO`);
+    return { itens: rows.map(r => ({ agn: num(r.AGN), fil: num(r.FIL), nome: r.NOME || '' })) };
+  });
+
+  app.get('/cheques/lotes', guard, async (req, reply) => {
+    if (!temModulo(req.user, MOD)) return nega(reply);
+    const dias = Math.min(Math.max(num(req.query?.dias) || 60, 1), 730);
+    const rows = await megaQuery(`
+      SELECT L.LOTE_IN_CODIGO ID, L.ORG_IN_CODIGO ORG, L.FIL_IN_CODIGO FIL, L.CTA_AGN_IN_CODIGO CTA,
+             (SELECT SUBSTR(MAX(A.AGN_ST_NOME), 1, 60) FROM MEGA.GLO_AGENTES A WHERE A.AGN_TAB_IN_CODIGO = 53 AND A.AGN_PAD_IN_CODIGO = 1 AND A.AGN_IN_CODIGO = L.CTA_AGN_IN_CODIGO) CTA_NOME,
+             TO_CHAR(L.LOTE_DT_DEPOSITO,'YYYY-MM-DD') DT, L.LOTE_IN_QTDE QT, L.LOTE_RE_VALOR VALOR, L.LOTE_CH_STATUS ST, L.LOTE_ST_OBS OBS, L.USU_ST_LOGIN LOGIN,
+             TO_CHAR(L.LOTE_DT_INCLUSAO,'YYYY-MM-DD HH24:MI') DT_INC, L.DES_USU_ST_LOGIN DES_LOGIN, TO_CHAR(L.DES_DT,'YYYY-MM-DD HH24:MI') DES_DT, L.DES_ST_MOTIVO DES_MOTIVO,
+             (SELECT COUNT(*) FROM MEGA.CCS_TB_GFIN_CHQ_LOTE_ITEM T, MEGA.CUS_FIN_CHEQUESCRE C WHERE T.LOTE_IN_CODIGO = L.LOTE_IN_CODIGO AND C.CUS_IN_SEQUENCIA = T.CUS_IN_SEQUENCIA AND C.CHEQR_CH_STATUS = 'D') DEVOLVIDOS
+        FROM MEGA.CCS_TB_GFIN_CHQ_LOTE L
+       WHERE L.LOTE_DT_INCLUSAO >= TRUNC(SYSDATE) - ${dias}
+       ORDER BY L.LOTE_IN_CODIGO DESC FETCH FIRST 300 ROWS ONLY`);
+    return { itens: rows.map(r => ({ id: num(r.ID), org: num(r.ORG), fil: num(r.FIL), cta: num(r.CTA), cta_nome: r.CTA_NOME || '', dt: r.DT, qt: num(r.QT), valor: num(r.VALOR), status: r.ST, obs: r.OBS || '',
+      login: r.LOGIN || '', dt_inc: r.DT_INC, des_login: r.DES_LOGIN || '', des_dt: r.DES_DT || null, des_motivo: r.DES_MOTIVO || '', devolvidos: num(r.DEVOLVIDOS) })) };
+  });
+
+  app.get('/cheques/lotes/:id', guard, async (req, reply) => {
+    if (!temModulo(req.user, MOD)) return nega(reply);
+    const id = num(req.params.id);
+    const rows = await megaQuery(`
+      SELECT T.CUS_IN_SEQUENCIA SEQ, T.LTI_RE_VALOR VALOR, TO_CHAR(T.LTI_DT_PRE,'YYYY-MM-DD') DT_PRE, V.NUMERO, V.BANCO, V.AGENCIA, V.CONTA, V.EMITENTE, V.AGN_NOME, V.STATUS, V.SITUACAO, V.LOTE
+        FROM MEGA.CCS_TB_GFIN_CHQ_LOTE_ITEM T, MEGA.CCS_VW_GFIN_CHQ V WHERE T.LOTE_IN_CODIGO = ${id} AND V.SEQ (+) = T.CUS_IN_SEQUENCIA ORDER BY V.BANCO, V.NUMERO`);
+    return { itens: rows.map(r => ({ seq: num(r.SEQ), valor: num(r.VALOR), dt_pre: r.DT_PRE || null, numero: r.NUMERO || '', banco: r.BANCO || '', agencia: r.AGENCIA || '', conta: r.CONTA || '', emitente: r.EMITENTE || '', agn_nome: r.AGN_NOME || '',
+      status: r.STATUS || '', situacao: r.SITUACAO || '', lote_atual: r.LOTE ? num(r.LOTE) : null })) };
+  });
+
+  app.post('/cheques/lotes', { ...guard, schema: { body: { type: 'object', required: ['org', 'fil', 'cta', 'data', 'seqs'], properties: {
+      org: { type: 'integer' }, fil: { type: 'integer' }, cta: { type: 'integer' }, data: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, obs: { type: 'string', maxLength: 400 },
+      confirma_pre: { type: 'boolean' }, simular: { type: 'boolean' }, seqs: { type: 'array', minItems: 1, maxItems: 200, items: { type: 'integer', minimum: 1 } } } } } },
+    async (req, reply) => {
+      if (!temModulo(req.user, MOD)) return nega(reply);
+      const b = req.body; const c = ctxDe(req); const tok = token();
+      await megaExec(`BEGIN MEGA.CCS_P_GFIN_CHQ_DEPOSITO('${tok}', ${num(b.org)}, ${num(b.fil)}, ${num(b.cta)}, ${dt(b.data)}, '${b.seqs.map(Number).join(',')}', '${b.confirma_pre ? 'S' : 'N'}', ${str(b.obs, 400)}, ${c.usu}, '${c.login}', '${b.simular ? 'S' : 'N'}'); END;`);
+      const r = await resultado(tok);
+      const lote = r.log_id ? (await megaQuery(`SELECT LOTE_IN_CODIGO L FROM MEGA.CCS_TB_GFIN_CHQ_LOG WHERE LOG_IN_CODIGO = ${r.log_id}`))[0]?.L : null;
+      return { ...r, lote: lote ? num(lote) : null };
+    });
+
+  app.delete('/cheques/lotes/:id', guard, async (req, reply) => {
+    if (!temModulo(req.user, MOD)) return nega(reply);
+    const id = num(req.params.id); const b = req.body || {}; const c = ctxDe(req);
+    if (!id) return reply.code(400).send({ error: 'lote', message: 'Lote invalido.' });
+    if (!ascii(b.motivo || '', 400)) return reply.code(400).send({ error: 'dados', message: 'Informe o motivo.' });
+    const tok = token();
+    await megaExec(`BEGIN MEGA.CCS_P_GFIN_CHQ_DEP_DESFAZ('${tok}', ${id}, ${str(b.motivo, 400)}, ${c.usu}, '${c.login}'); END;`);
+    return resultado(tok);
+  });
+
   // -------- detalhe
   app.get('/cheques/:seq', guard, async (req, reply) => {
     if (!temModulo(req.user, MOD)) return nega(reply);

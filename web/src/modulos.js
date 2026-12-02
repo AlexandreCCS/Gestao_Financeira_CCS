@@ -94,6 +94,7 @@ export const MODULOS = {
       { rota: '/cheques/painel',    label: 'Posição de cheques' },
       { rota: '/cheques/baixar-cr', label: 'Baixar contas a receber' },
       { rota: '/cheques/pagar-cp',  label: 'Pagar contas a pagar (repasse)' },
+      { rota: '/cheques/depositos', label: 'Depósito em conta própria' },
     ],
   },
   // [25/10/2026 - Alexandre Carvalho] Liberacao de Encargos: permissao PROPRIA (sql/29, modulo LIBERA_ENCARGOS; Odette a

@@ -83,6 +83,17 @@ export const MODULOS = {
       { rota: '/baixas-conciliacao/pix', label: 'Conciliação PIX I' },
     ],
   },
+  // [02/12/2026 - Alexandre Carvalho] Cheques: a customizacao "Cadastro de Cheque" do Mega levada para o Gestor (sql/52, modulo CHEQUES,
+  // permissao PROPRIA). Mesmas tabelas do Mega (CUS_FIN_CHEQUESCRE); F1 cadastro/consulta + F6 posicao; baixas, repasse, deposito e
+  // devolucao entram como submenus nas proximas fases.
+  CHEQUES: {
+    label: 'Cheques',
+    rota:  '/cheques',
+    submenus: [
+      { rota: '/cheques',        label: 'Cheques' },
+      { rota: '/cheques/painel', label: 'Posição de cheques' },
+    ],
+  },
   // [25/10/2026 - Alexandre Carvalho] Liberacao de Encargos: permissao PROPRIA (sql/29, modulo LIBERA_ENCARGOS; Odette a
   // principio), renderizada no mesmo dropdown "Liberação" (merge por label em modulosDoUsuario). Quem tem o modulo edita
   // juros/multa/desconto direto na baixa; quem nao tem pede e o pedido cai aqui.

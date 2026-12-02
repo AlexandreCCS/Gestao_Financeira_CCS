@@ -294,5 +294,14 @@ export const api = {
     return res.json();
   },
   bxcComprovanteUrl: (id) => `/api/bxc/comprovante/${id}`,
-  bxcRoboRodar: () => req('/bxc/robo/rodar', { method: 'POST' })
+  bxcRoboRodar: () => req('/bxc/robo/rodar', { method: 'POST' }),
+  // [02/12/2026 - Alexandre Carvalho] Cheques no Gestor (modulo CHEQUES, sql/52): cadastro, consulta e posicao
+  chqFiltros: () => req('/cheques/filtros'),
+  chqLista: (params) => req(`/cheques?${new URLSearchParams(Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v != null && v !== '')))}`),
+  chqPainel: (params) => req(`/cheques/painel?${new URLSearchParams(Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v != null && v !== '')))}`),
+  chqAgentes: (q) => req(`/cheques/agentes?q=${encodeURIComponent(q || '')}`),
+  chqDetalhe: (seq) => req(`/cheques/${seq}`),
+  chqIncluir: (body) => req('/cheques', { method: 'POST', body: JSON.stringify(body) }),
+  chqAlterar: (seq, body) => req(`/cheques/${seq}`, { method: 'PUT', body: JSON.stringify(body) }),
+  chqExcluir: (seq, motivo) => req(`/cheques/${seq}`, { method: 'DELETE', body: JSON.stringify({ motivo }) }),
 };

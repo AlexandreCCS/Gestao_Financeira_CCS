@@ -33,6 +33,9 @@ import LiberacaoEncargos from './pages/baixas/LiberacaoEncargos.jsx';
 import CalculadoraJuros from './pages/baixas/CalculadoraJuros.jsx';   // [26/11/2026] baixa parcial no Mega: Valor da Baixa pelo valor pago
 import ConciliacaoPix from './pages/baixas/ConciliacaoPix.jsx';       // [27/11/2026 - Ronaldo Fajan] conta PIX I conciliada pelo comprovante
 import BiFaturamento from './pages/bi/Faturamento.jsx';
+// [02/12/2026 - Alexandre Carvalho] modulo Cheques (customizacao do Mega no Gestor, sql/52)
+import Cheques from './pages/cheques/Cheques.jsx';
+import PainelCheques from './pages/cheques/PainelCheques.jsx';
 // [30/10/2026 - Alexandre Carvalho] Frete > 2a aprovacao (fluxo novo do frete)
 import AprovacaoFrete from './pages/frete/AprovacaoFrete.jsx';
 import Shell         from './components/Shell.jsx';
@@ -116,6 +119,9 @@ createRoot(document.getElementById('root')).render(
       <Route path="/frete/aprovacao" element={<Protect modulo="FRETE"><AprovacaoFrete /></Protect>} />
       {/* [23/09/2026 - Alexandre Carvalho] BI Fechamento do grupo */}
       <Route path="/bi/faturamento" element={<Protect modulo="BI_FECHAMENTO"><BiFaturamento /></Protect>} />
+      {/* [02/12/2026 - Alexandre Carvalho] modulo Cheques: permissao propria CHEQUES (sql/52) */}
+      <Route path="/cheques"        element={<Protect modulo="CHEQUES"><Cheques /></Protect>} />
+      <Route path="/cheques/painel" element={<Protect modulo="CHEQUES"><PainelCheques /></Protect>} />
       <Route path="/admin"        element={<Protect adminOnly><AdminUsuarios /></Protect>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

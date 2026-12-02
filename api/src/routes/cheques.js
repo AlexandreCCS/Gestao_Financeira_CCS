@@ -266,6 +266,33 @@ export default async function chequesRoutes(app) {
     return resultado(tok);
   });
 
+  // -------- F5 devolucao: registrar (N), reapresentar (R) ou reabrir o contas a receber (A) - CCS_P_GFIN_CHQ_DEVOLUCAO (sql/55)
+  app.post('/cheques/devolucao', { ...guard, schema: { body: { type: 'object', required: ['seq', 'alinea', 'acao'], properties: {
+      seq: { type: 'integer', minimum: 1 }, data: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, alinea: { type: 'string', minLength: 1, maxLength: 5 },
+      acao: { type: 'string', enum: ['N', 'R', 'A'] }, nova_pre: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, obs: { type: 'string', maxLength: 400 }, simular: { type: 'boolean' } } } } },
+    async (req, reply) => {
+      if (!temModulo(req.user, MOD)) return nega(reply);
+      const b = req.body; const c = ctxDe(req); const tok = token();
+      await megaExec(`BEGIN MEGA.CCS_P_GFIN_CHQ_DEVOLUCAO('${tok}', ${num(b.seq)}, ${b.data ? dt(b.data) : 'TRUNC(SYSDATE)'}, '${ascii(b.alinea, 5)}', '${b.acao}', ${b.nova_pre ? dt(b.nova_pre) : 'NULL'}, ${str(b.obs, 400)}, ${c.usu}, '${c.login}', '${b.simular ? 'S' : 'N'}'); END;`);
+      return resultado(tok);
+    });
+
+  app.get('/cheques/devolucoes', guard, async (req, reply) => {
+    if (!temModulo(req.user, MOD)) return nega(reply);
+    const dias = Math.min(Math.max(num(req.query?.dias) || 90, 1), 730);
+    const rows = await megaQuery(`
+      SELECT D.DEV_IN_CODIGO ID, D.CUS_IN_SEQUENCIA SEQ, TO_CHAR(D.DEV_DT_DATA,'YYYY-MM-DD') DT, D.DEV_ST_ALINEA ALINEA, D.DEV_IN_APRESENT APRES, D.DEV_CH_ACAO ACAO, TO_CHAR(D.DEV_DT_NOVA_PRE,'YYYY-MM-DD') NOVA_PRE,
+             D.LOTE_IN_CODIGO LOTE, D.DEV_IN_REABERTOS REAB, D.DEV_RE_REABERTO VREAB, SUBSTR(D.DEV_ST_TITULOS, 1, 400) TITULOS, SUBSTR(D.DEV_ST_PULADAS, 1, 300) PULADAS, D.DEV_ST_OBS OBS,
+             D.USU_ST_LOGIN LOGIN, TO_CHAR(D.DEV_DT_INCLUSAO,'YYYY-MM-DD HH24:MI') DT_INC,
+             V.NUMERO, V.BANCO, V.EMITENTE, V.AGN, V.AGN_NOME, V.VALOR, V.STATUS, V.SITUACAO, V.DEVOL, V.APRESENT APRES_ATUAL, V.FIL
+        FROM MEGA.CCS_TB_GFIN_CHQ_DEV D, MEGA.CCS_VW_GFIN_CHQ V
+       WHERE D.DEV_DT_INCLUSAO >= TRUNC(SYSDATE) - ${dias} AND V.SEQ (+) = D.CUS_IN_SEQUENCIA
+       ORDER BY D.DEV_IN_CODIGO DESC FETCH FIRST 300 ROWS ONLY`);
+    return { itens: rows.map(r => ({ id: num(r.ID), seq: num(r.SEQ), dt: r.DT, alinea: r.ALINEA || '', apres: num(r.APRES), acao: r.ACAO, nova_pre: r.NOVA_PRE || null, lote: r.LOTE ? num(r.LOTE) : null,
+      reabertos: r.REAB != null && r.REAB !== '' ? num(r.REAB) : null, vreaberto: num(r.VREAB), titulos: r.TITULOS || '', puladas: r.PULADAS || '', obs: r.OBS || '', login: r.LOGIN || '', dt_inc: r.DT_INC,
+      numero: r.NUMERO || '', banco: r.BANCO || '', emitente: r.EMITENTE || '', agn: num(r.AGN), agn_nome: r.AGN_NOME || '', valor: num(r.VALOR), status: r.STATUS || '', situacao: r.SITUACAO || '', devol: r.DEVOL || null, apres_atual: num(r.APRES_ATUAL), fil: num(r.FIL) })) };
+  });
+
   // -------- detalhe
   app.get('/cheques/:seq', guard, async (req, reply) => {
     if (!temModulo(req.user, MOD)) return nega(reply);

@@ -1,0 +1,255 @@
+/* =====================================================================================================================
+   [02/12/2026 - Alexandre Carvalho] GESTOR FINANCEIRO - CHEQUES NO GESTOR (Quality OCPDB493) - FASE 5: DEVOLUCAO E REAPRESENTACAO.
+   Hoje a devolucao no Mega e so CHEQR_CH_STATUS = 'D' + texto livre; nao existe reapresentacao nem contagem. Esta fase registra cada
+   devolucao (CCS_TB_GFIN_CHQ_DEV: data, alinea, apresentacao, acao) e executa a acao escolhida:
+     N = so registrar (cheque fica D; aguarda decisao)                       -> EXT.CHQ_CH_DEVOL = 'P'
+     R = reapresentar (nova Data Pre, apresentacoes + 1, cheque volta a B)    -> EXT.CHQ_CH_DEVOL = 'R'; alinea 12/13/14/25/28 nao permite
+     A = reabrir o contas a receber (estorna cada baixa 706 intacta do cheque, igual ao motor de cheque devolvido do BXC, sql/38 e 44:
+         so DOCTEDP + CREDITO BXCRE, nao contabilizada, nao conciliada, sem referencia de fora; parcela com comissao ja paga e PULADA
+         com aviso - ORA-20922, opcao 2 do Alexandre em 26/11) e grava no titulo reaberto a observacao
+         "CHEQUE n DEVOLVIDO ALINEA xx (n APRESENTACOES) - GESTOR dd/mm/yy" (MOV_ST_COMPLHIST)   -> EXT.CHQ_CH_DEVOL = 'A'
+   Repasse (baixa 705 do contas a pagar) NAO e estornado aqui: estorne pelo Mega (trigger CCS_T_MOV_CHQ devolve o saldo).
+   Titulos da org 10 baixados pelo DEPOSITO (Baixar e Conciliar) continuam com o motor v2 do BXC (linha CHRD do extrato, BXC_CHD_DEP).
+   Mega: status D + "MOTIVO <alinea> - GESTOR dd/mm/yy | <anterior>" em CHEQR_ST_STATUS (mesmo formato do motor); cheque em lote de
+   deposito sai do lote. Nada de ocorrencia nova na _OCO (o status da tela do Mega continua pela ultima baixa/estorno, como hoje).
+   SO ASCII. Blocos separados por "/". ROLLBACK: DROP PROCEDURE CCS_P_GFIN_CHQ_DEVOLUCAO; DROP TABLE CCS_TB_GFIN_CHQ_DEV; DROP SEQUENCE.
+   ===================================================================================================================== */
+CREATE TABLE MEGA.CCS_TB_GFIN_CHQ_DEV (
+  DEV_IN_CODIGO        NUMBER        NOT NULL,
+  CUS_IN_SEQUENCIA     NUMBER        NOT NULL,
+  DEV_DT_DATA          DATE          NOT NULL,
+  DEV_ST_ALINEA        VARCHAR2(5),
+  DEV_IN_APRESENT      NUMBER        DEFAULT 1 NOT NULL,
+  DEV_CH_ACAO          CHAR(1)       NOT NULL,
+  DEV_DT_NOVA_PRE      DATE,
+  LOTE_IN_CODIGO       NUMBER,
+  LOG_IN_CODIGO        NUMBER,
+  DEV_IN_REABERTOS     NUMBER,
+  DEV_RE_REABERTO      NUMBER,
+  DEV_ST_TITULOS       VARCHAR2(2000),
+  DEV_ST_PULADAS       VARCHAR2(1000),
+  DEV_ST_OBS           VARCHAR2(400),
+  USU_IN_CODIGO        NUMBER,
+  USU_ST_LOGIN         VARCHAR2(60),
+  DEV_DT_INCLUSAO      DATE          DEFAULT SYSDATE NOT NULL,
+  CONSTRAINT CCS_PK_GFIN_CHQ_DEV PRIMARY KEY (DEV_IN_CODIGO),
+  CONSTRAINT CCS_CK_GFIN_CHQ_DEV_ACAO CHECK (DEV_CH_ACAO IN ('N', 'R', 'A'))
+)
+/
+CREATE INDEX MEGA.CCS_IX_GFIN_CHQ_DEV_SEQ ON MEGA.CCS_TB_GFIN_CHQ_DEV (CUS_IN_SEQUENCIA, DEV_IN_CODIGO)
+/
+CREATE SEQUENCE MEGA.CCS_SEQ_GFIN_CHQ_DEV START WITH 1 INCREMENT BY 1 NOCACHE
+/
+CREATE OR REPLACE PROCEDURE MEGA.CCS_P_GFIN_CHQ_DEVOLUCAO (
+    P_TOKEN     IN VARCHAR2,
+    P_SEQ       IN NUMBER,
+    P_DATA      IN DATE,
+    P_ALINEA    IN VARCHAR2,
+    P_ACAO      IN VARCHAR2,
+    P_NOVA_PRE  IN DATE,
+    P_OBS       IN VARCHAR2,
+    P_USU       IN NUMBER,
+    P_LOGIN     IN VARCHAR2,
+    P_SIMULAR   IN VARCHAR2 DEFAULT 'N'
+) IS
+    C_ORG_TAB CONSTANT NUMBER := 53; C_ORG_PAD CONSTANT NUMBER := 1; C_ORG_TAU CONSTANT VARCHAR2(3) := 'G'; C_MOV_TAB CONSTANT NUMBER := 352;
+    W_LOG NUMBER; W_ST CHAR(1); W_MSG VARCHAR2(1500); W_DEV NUMBER; W_N NUMBER; W_SALDO NUMBER;
+    CH MEGA.CUS_FIN_CHEQUESCRE%ROWTYPE; W_APRES NUMBER; W_LOTE NUMBER; W_NUM VARCHAR2(32); W_ALI VARCHAR2(5) := SUBSTR(TRIM(P_ALINEA), 1, 5);
+    W_DATA DATE := NVL(TRUNC(P_DATA), TRUNC(SYSDATE)); W_ACAO CHAR(1) := SUBSTR(NVL(P_ACAO, 'N'), 1, 1);
+    W_NREAB NUMBER := 0; W_VREAB NUMBER := 0; W_TITS VARCHAR2(2000); W_PUL VARCHAR2(1000); W_NPAG NUMBER := 0; W_DET VARCHAR2(2000);
+    W_USU_MEGA NUMBER := CASE WHEN P_USU BETWEEN 1 AND 999 THEN P_USU END;
+    E_OCUPADO EXCEPTION; PRAGMA EXCEPTION_INIT(E_OCUPADO, -54);
+    FUNCTION VAL(P_V NUMBER) RETURN VARCHAR2 IS BEGIN RETURN TO_CHAR(P_V, 'FM999G999G990D00', 'NLS_NUMERIC_CHARACTERS='',.'''); END;
+    PROCEDURE DESATUALIZA(R MEGA.FIN_MOVIMENTO%ROWTYPE) IS
+    BEGIN
+        FIN_PCK_MOVIMENTO.REFAZENDOFIN := 'S'; FIN_PCK_MOVIMENTO.REFAZENDOORC := 'N'; FIN_PCK_MOVIMENTO.ORCREFAZ := 0;
+        FIN_PCK_MOVIMENTO.P_DESATUALIZAMOVIMENTO(
+            PMOV_DT_DATADOCTO => R.MOV_DT_DATADOCTO, PMOV_DT_ENTRADA => R.MOV_DT_ENTRADA, PMOV_DT_VENCTO => R.MOV_DT_VENCTO,
+            PMOV_DT_PRORROGADO => R.MOV_DT_PRORROGADO, PMOV_DT_ORCAMENTO => R.MOV_DT_ORCAMENTO,
+            PMOV_TAB_IN_CODIGO => R.MOV_TAB_IN_CODIGO, PMOV_SEQ_IN_CODIGO => R.MOV_SEQ_IN_CODIGO, PMOV_IN_NUMLANCTO => R.MOV_IN_NUMLANCTO,
+            PBAN_IN_NUMERO => 0, PIND_IN_CODIGOMOE => 0, PORG_IN_CODIGO => R.ORG_IN_CODIGO, PFIL_IN_CODIGO => R.FIL_IN_CODIGO,
+            PAGN_TAB_IN_CODIGO => R.AGN_TAB_IN_CODIGO, PAGN_PAD_IN_CODIGO => R.AGN_PAD_IN_CODIGO, PAGN_IN_CODIGO => R.AGN_IN_CODIGO,
+            PAGN_TAU_ST_CODIGO => R.AGN_TAU_ST_CODIGO, PMOV_BO_PREVISAO => 'N', PTREF_ST_CODIGO => R.TREF_ST_CODIGO,
+            PMOV_CH_ORIGEM => R.MOV_CH_ORIGEM, PMOV_CH_NATUREZA => R.MOV_CH_NATUREZA,
+            PMOV_RE_VALOR => R.MOV_RE_VALOR, PMOV_RE_VALORMOE => R.MOV_RE_VALORMOE,
+            PUPDATEKIND => 'D', PMOV_CH_SITUACAO => R.MOV_CH_SITUACAO, PUSU_IN_ALTERACAO => P_USU,
+            PACAOM_IN_SEQUENCIA => R.ACAOM_IN_SEQUENCIA, PMARCAPARACONTABILIZAR => 'N');
+    END;
+BEGIN
+    MEGA.CCS_P_GFIN_CHQ_LOGA(P_TOKEN, CASE W_ACAO WHEN 'R' THEN 'REAPRESENTA' WHEN 'A' THEN 'REABRE_CR' ELSE 'DEVOLUCAO' END, P_SEQ, NULL, NULL, NULL,
+        'data=' || TO_CHAR(W_DATA, 'DD/MM/YYYY') || ' alinea=' || W_ALI || ' acao=' || W_ACAO || ' nova_pre=' || TO_CHAR(P_NOVA_PRE, 'DD/MM/YYYY') || ' obs=' || SUBSTR(P_OBS, 1, 300), P_USU, P_LOGIN, W_LOG);
+    SAVEPOINT SP_GFIN_CHQ_DEV;
+    BEGIN
+        IF W_ACAO NOT IN ('N', 'R', 'A') THEN RAISE_APPLICATION_ERROR(-20100, 'Acao invalida (N registrar, R reapresentar, A reabrir contas a receber).'); END IF;
+        IF W_ALI IS NULL THEN RAISE_APPLICATION_ERROR(-20100, 'Informe a alinea (motivo) da devolucao.'); END IF;
+        IF W_DATA > TRUNC(SYSDATE) THEN RAISE_APPLICATION_ERROR(-20100, 'Data da devolucao nao pode ser futura.'); END IF;
+        BEGIN
+            SELECT * INTO CH FROM MEGA.CUS_FIN_CHEQUESCRE WHERE CUS_IN_SEQUENCIA = P_SEQ FOR UPDATE NOWAIT;
+        EXCEPTION
+            WHEN NO_DATA_FOUND THEN RAISE_APPLICATION_ERROR(-20100, 'Cheque ' || P_SEQ || ' nao encontrado.');
+            WHEN E_OCUPADO THEN RAISE_APPLICATION_ERROR(-20100, 'Cheque ' || P_SEQ || ' em uso por outro usuario no Mega.');
+        END;
+        W_NUM := TRIM(CH.CHEQR_IN_NUMEROCHEQUE);
+        SELECT NVL(MAX(E.CHQ_IN_APRESENT), 1), MAX(E.LOTE_IN_CODIGO) INTO W_APRES, W_LOTE FROM MEGA.CCS_TB_GFIN_CHQ_EXT E WHERE E.CUS_IN_SEQUENCIA = P_SEQ;
+        IF W_ACAO = 'R' THEN
+            IF W_ALI IN ('12', '13', '14', '25', '28') THEN RAISE_APPLICATION_ERROR(-20100, 'Alinea ' || W_ALI || ' nao permite reapresentar o cheque (sem fundos na 2a apresentacao, conta encerrada, pratica espuria, talao cancelado, roubo/furto).'); END IF;
+            IF P_NOVA_PRE IS NULL THEN RAISE_APPLICATION_ERROR(-20100, 'Informe a nova Data Pre para reapresentar.'); END IF;
+            IF TRUNC(P_NOVA_PRE) < W_DATA THEN RAISE_APPLICATION_ERROR(-20100, 'A nova Data Pre nao pode ser anterior a devolucao.'); END IF;
+            IF NVL(CH.CHEQR_RE_SALDOPAG, 0) <= 0 THEN RAISE_APPLICATION_ERROR(-20100, 'Cheque ' || W_NUM || ' foi repassado a fornecedor: estorne o repasse pelo Mega antes de reapresentar.'); END IF;
+        END IF;
+        /* registro da devolucao */
+        SELECT MEGA.CCS_SEQ_GFIN_CHQ_DEV.NEXTVAL INTO W_DEV FROM DUAL;
+        INSERT INTO MEGA.CCS_TB_GFIN_CHQ_DEV (DEV_IN_CODIGO, CUS_IN_SEQUENCIA, DEV_DT_DATA, DEV_ST_ALINEA, DEV_IN_APRESENT, DEV_CH_ACAO, DEV_DT_NOVA_PRE, LOTE_IN_CODIGO, LOG_IN_CODIGO, DEV_ST_OBS, USU_IN_CODIGO, USU_ST_LOGIN, DEV_DT_INCLUSAO)
+        VALUES (W_DEV, P_SEQ, W_DATA, W_ALI, W_APRES, W_ACAO, TRUNC(P_NOVA_PRE), W_LOTE, W_LOG, SUBSTR(P_OBS, 1, 400), P_USU, SUBSTR(P_LOGIN, 1, 60), SYSDATE);
+        /* EXT: apresentacoes, estado da devolucao, sai do lote de deposito */
+        MERGE INTO MEGA.CCS_TB_GFIN_CHQ_EXT E USING (SELECT P_SEQ S FROM DUAL) X ON (E.CUS_IN_SEQUENCIA = X.S)
+        WHEN MATCHED THEN UPDATE SET E.CHQ_CH_DEVOL = CASE W_ACAO WHEN 'R' THEN 'R' WHEN 'A' THEN 'A' ELSE 'P' END,
+                                     E.CHQ_IN_APRESENT = CASE WHEN W_ACAO = 'R' THEN NVL(E.CHQ_IN_APRESENT, 1) + 1 ELSE NVL(E.CHQ_IN_APRESENT, 1) END,
+                                     E.LOTE_IN_CODIGO = NULL, E.CHQ_IN_USU_ALT = P_USU, E.CHQ_ST_USU_ALT = SUBSTR(P_LOGIN, 1, 60), E.CHQ_DT_ALT = SYSDATE
+        WHEN NOT MATCHED THEN INSERT (CUS_IN_SEQUENCIA, CHQ_CH_DEVOL, CHQ_IN_APRESENT, CHQ_IN_USU_INC, CHQ_ST_USU_INC, CHQ_DT_INC)
+                              VALUES (P_SEQ, CASE W_ACAO WHEN 'R' THEN 'R' WHEN 'A' THEN 'A' ELSE 'P' END, CASE WHEN W_ACAO = 'R' THEN 2 ELSE 1 END, P_USU, SUBSTR(P_LOGIN, 1, 60), SYSDATE);
+        BEGIN
+            MEGA.GLO_PCK_CONTEXTO.P_SETAVARIAVEL('vUSU_IN_CODIGO', P_USU);
+            MEGA.GLO_PCK_CONTEXTO.P_SETAVARIAVEL('VUSU_IN_CODIGO', P_USU);
+            MEGA.GLO_PCK_CONTEXTO.P_SETAVARIAVEL('VCOMP_ST_NOME', 'GESTOR FINANCEIRO');
+        EXCEPTION WHEN OTHERS THEN NULL;
+        END;
+        /* Mega: status e texto da Ocorrencia */
+        IF W_ACAO = 'R' THEN
+            UPDATE MEGA.CUS_FIN_CHEQUESCRE
+               SET CHEQR_CH_STATUS = 'B', CHEQR_DT_DATAPRE = TRUNC(P_NOVA_PRE), CUS_DT_CHEQR_CH_STATUS = SYSDATE,
+                   CHEQR_ST_STATUS = SUBSTR('REAPRESENTADO (' || (W_APRES + 1) || 'A APRESENTACAO) GESTOR ' || TO_CHAR(SYSDATE, 'DD/MM/YY') || ' - MOTIVO ' || W_ALI || CASE WHEN TRIM(CHEQR_ST_STATUS) IS NOT NULL THEN ' | ' || TRIM(CHEQR_ST_STATUS) END, 1, 100),
+                   CHEQR_IN_ALTERACAO = NVL(W_USU_MEGA, CHEQR_IN_ALTERACAO), CHEQR_DT_ALTERACAO = SYSDATE
+             WHERE CUS_IN_SEQUENCIA = P_SEQ;
+        ELSE
+            UPDATE MEGA.CUS_FIN_CHEQUESCRE
+               SET CHEQR_CH_STATUS = 'D', CUS_DT_CHEQR_CH_STATUS = SYSDATE,
+                   CHEQR_ST_STATUS = SUBSTR('MOTIVO ' || W_ALI || ' - GESTOR ' || TO_CHAR(SYSDATE, 'DD/MM/YY') || CASE WHEN TRIM(CHEQR_ST_STATUS) IS NOT NULL THEN ' | ' || TRIM(CHEQR_ST_STATUS) END, 1, 100),
+                   CHEQR_IN_ALTERACAO = NVL(W_USU_MEGA, CHEQR_IN_ALTERACAO), CHEQR_DT_ALTERACAO = SYSDATE
+             WHERE CUS_IN_SEQUENCIA = P_SEQ;
+        END IF;
+        /* A: reabre as parcelas baixadas pelo cheque (bloco do motor de cheque devolvido, sql/44) */
+        IF W_ACAO = 'A' THEN
+            FIN_PCK_MOVIMENTO.COMP_ST_NOME := 'MEGA'; FIN_PCK_MOVIMENTO.USU_IN_CODIGO := P_USU;
+            /* a trava de exclusao/estorno de baixa (CCS_T_LIBERA_EXC_ALT_REF, sql/14) so age com usuario no contexto; integracoes com
+               usuario 0 passam - e assim que o motor de cheque devolvido do BXC roda. O usuario fica registrado no log do Gestor. */
+            BEGIN
+                MEGA.GLO_PCK_CONTEXTO.P_SETAVARIAVEL('vUSU_IN_CODIGO', 0);
+                MEGA.GLO_PCK_CONTEXTO.P_SETAVARIAVEL('VUSU_IN_CODIGO', 0);
+            EXCEPTION WHEN OTHERS THEN NULL;
+            END;
+            SELECT COUNT(*) INTO W_NPAG FROM MEGA.CUS_FIN_CHEQUESCRE_OCO X
+             WHERE X.CUS_IN_SEQUENCIA = P_SEQ AND UPPER(X.CUSO_ST_TPCONTA) = 'PAGAR' AND X.CUSO_ST_OCORRENCIA LIKE 'BAIXA%' AND X.MOV_IN_NUMLANCTO_REF IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM MEGA.CUS_FIN_CHEQUESCRE_OCO E WHERE E.CUS_IN_SEQUENCIA = X.CUS_IN_SEQUENCIA AND E.CUSO_ST_OCORRENCIA LIKE 'ESTORNO%' AND E.MOV_IN_NUMLANCTO_REF = X.MOV_IN_NUMLANCTO_REF);
+            FOR O IN (SELECT X.* FROM MEGA.CUS_FIN_CHEQUESCRE_OCO X
+                       WHERE X.CUS_IN_SEQUENCIA = P_SEQ AND UPPER(X.CUSO_ST_TPCONTA) = 'RECEBER' AND X.CUSO_ST_OCORRENCIA LIKE 'BAIXA%' AND X.MOV_IN_NUMLANCTO_REF IS NOT NULL
+                         AND NOT EXISTS (SELECT 1 FROM MEGA.CUS_FIN_CHEQUESCRE_OCO E WHERE E.CUS_IN_SEQUENCIA = X.CUS_IN_SEQUENCIA AND E.CUSO_ST_OCORRENCIA LIKE 'ESTORNO%' AND E.MOV_IN_NUMLANCTO_REF = X.MOV_IN_NUMLANCTO_REF)
+                       ORDER BY X.CUSO_IN_CODIGO) LOOP
+                DECLARE
+                    BX MEGA.FIN_MOVIMENTO%ROWTYPE; TT MEGA.FIN_MOVIMENTO%ROWTYPE; W_LISTA_MOV VARCHAR2(400);
+                BEGIN
+                    SAVEPOINT SP_GFIN_CHQ_PARC;
+                    BEGIN
+                        SELECT M.* INTO BX FROM MEGA.FIN_MOVIMENTO M
+                         WHERE M.ORG_TAB_IN_CODIGO = C_ORG_TAB AND M.ORG_PAD_IN_CODIGO = C_ORG_PAD AND M.ORG_IN_CODIGO = O.ORG_IN_CODIGO AND M.ORG_TAU_ST_CODIGO = C_ORG_TAU
+                           AND M.MOV_TAB_IN_CODIGO = C_MOV_TAB AND M.MOV_IN_NUMLANCTO = O.MOV_IN_NUMLANCTO_REF AND M.CONT_TAC_ST_CODIGO = 'MVCRE' AND M.TREF_ST_CODIGO = 'BXCRE'
+                           AND M.MOV_ST_COMPLHIST LIKE '%NUMERO DO CHEQUE:%';
+                    EXCEPTION WHEN NO_DATA_FOUND THEN RAISE_APPLICATION_ERROR(-20100, 'Baixa ' || O.MOV_IN_NUMLANCTO_REF || ' do cheque nao encontrada no Mega: trate pelo Mega.');
+                    END;
+                    SELECT COUNT(*) INTO W_N FROM MEGA.CON_LANCAMENTO C WHERE C.ACAOM_ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND C.ACAOM_IN_SEQUENCIA = BX.ACAOM_IN_SEQUENCIA;
+                    IF W_N > 0 THEN RAISE_APPLICATION_ERROR(-20100, 'A baixa do cheque (acao-mov ' || BX.ACAOM_IN_SEQUENCIA || ') ja foi contabilizada: estorne pelo Mega.'); END IF;
+                    SELECT COUNT(*) INTO W_N FROM MEGA.FIN_MOVIMENTO M WHERE M.ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND M.ACAOM_IN_SEQUENCIA = BX.ACAOM_IN_SEQUENCIA
+                       AND NOT ((M.TPD_ST_CODIGO = 'DOCTEDP' AND M.TREF_ST_CODIGO IS NULL) OR (M.TPD_ST_CODIGO = 'CREDITO' AND M.TREF_ST_CODIGO = 'BXCRE'));
+                    IF W_N > 0 THEN RAISE_APPLICATION_ERROR(-20100, 'A baixa do cheque (acao-mov ' || BX.ACAOM_IN_SEQUENCIA || ') tem juros, desconto ou outro movimento: estorne pelo Mega.'); END IF;
+                    SELECT COUNT(*), SUM(CASE WHEN M.MOV_CH_CONCILIADO = 'S' OR M.CON_IN_SEQUENCIAL IS NOT NULL THEN 1 ELSE 0 END) INTO W_N, W_SALDO FROM MEGA.FIN_MOVIMENTO M
+                     WHERE M.ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND M.ACAOM_IN_SEQUENCIA = BX.ACAOM_IN_SEQUENCIA;
+                    IF W_N <> 2 THEN RAISE_APPLICATION_ERROR(-20100, 'A baixa do cheque (acao-mov ' || BX.ACAOM_IN_SEQUENCIA || ') tem ' || W_N || ' movimentos (esperado 2): estorne pelo Mega.'); END IF;
+                    IF W_SALDO > 0 THEN RAISE_APPLICATION_ERROR(-20100, 'A baixa do cheque (acao-mov ' || BX.ACAOM_IN_SEQUENCIA || ') esta conciliada: desconcilie pelo Mega.'); END IF;
+                    SELECT LISTAGG(M.MOV_IN_NUMLANCTO, ',') WITHIN GROUP (ORDER BY M.MOV_IN_NUMLANCTO) INTO W_LISTA_MOV FROM MEGA.FIN_MOVIMENTO M
+                     WHERE M.ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND M.ACAOM_IN_SEQUENCIA = BX.ACAOM_IN_SEQUENCIA;
+                    SELECT COUNT(*) INTO W_N FROM MEGA.FIN_REFERENCIAFIN R
+                     WHERE R.ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND R.MOV_TAB_IN_CODIGO = C_MOV_TAB AND INSTR(',' || W_LISTA_MOV || ',', ',' || R.MOV_IN_NUMLANCTO || ',') = 0
+                       AND (INSTR(',' || W_LISTA_MOV || ',', ',' || R.REF_MOV_IN_NUMLANCTO || ',') > 0 OR INSTR(',' || W_LISTA_MOV || ',', ',' || R.ORI_MOV_IN_NUMLANCTO || ',') > 0);
+                    IF W_N > 0 THEN RAISE_APPLICATION_ERROR(-20100, 'Ha outros lancamentos ligados a baixa do cheque (acao-mov ' || BX.ACAOM_IN_SEQUENCIA || '): estorne pelo Mega.'); END IF;
+                    BEGIN
+                        SELECT M.* INTO TT FROM MEGA.FIN_MOVIMENTO M
+                         WHERE M.ORG_TAB_IN_CODIGO = C_ORG_TAB AND M.ORG_PAD_IN_CODIGO = C_ORG_PAD AND M.ORG_IN_CODIGO = O.ORG_IN_CODIGO AND M.ORG_TAU_ST_CODIGO = C_ORG_TAU
+                           AND M.MOV_TAB_IN_CODIGO = C_MOV_TAB AND M.MOV_IN_NUMLANCTO = O.MOV_IN_NUMLANCTO
+                           AND EXISTS (SELECT 1 FROM MEGA.FIN_REFERENCIAFIN R WHERE R.ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND R.MOV_IN_NUMLANCTO = BX.MOV_IN_NUMLANCTO AND R.REF_ST_TIPO = 'BXCRE'
+                                          AND R.REF_MOV_SEQ_IN_CODIGO = M.MOV_SEQ_IN_CODIGO AND R.REF_MOV_IN_NUMLANCTO = M.MOV_IN_NUMLANCTO)
+                           FOR UPDATE NOWAIT;
+                    EXCEPTION
+                        WHEN NO_DATA_FOUND THEN RAISE_APPLICATION_ERROR(-20100, 'Titulo ' || O.MOV_IN_NUMLANCTO || ' da baixa do cheque nao encontrado: trate pelo Mega.');
+                        WHEN E_OCUPADO THEN RAISE_APPLICATION_ERROR(-20100, 'Titulo ' || O.MOV_IN_NUMLANCTO || ' em uso por outro usuario no Mega.');
+                    END;
+                    FOR M IN (SELECT X.* FROM MEGA.FIN_MOVIMENTO X WHERE X.ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND X.ACAOM_IN_SEQUENCIA = BX.ACAOM_IN_SEQUENCIA ORDER BY X.MOV_IN_NUMLANCTO DESC FOR UPDATE NOWAIT) LOOP
+                        DESATUALIZA(M);
+                    END LOOP;
+                    FOR M IN (SELECT X.MOV_SEQ_IN_CODIGO S, X.MOV_IN_NUMLANCTO L FROM MEGA.FIN_MOVIMENTO X WHERE X.ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND X.ACAOM_IN_SEQUENCIA = BX.ACAOM_IN_SEQUENCIA ORDER BY X.MOV_IN_NUMLANCTO DESC) LOOP
+                        DELETE FROM MEGA.FIN_REFERENCIAFIN WHERE ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = M.S AND MOV_IN_NUMLANCTO = M.L;
+                        DELETE FROM MEGA.FIN_LANCPROJ WHERE ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = M.S AND MOV_IN_NUMLANCTO = M.L;
+                        DELETE FROM MEGA.FIN_LANCCCUSTO WHERE ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = M.S AND MOV_IN_NUMLANCTO = M.L;
+                        DELETE FROM MEGA.FIN_LANCCLASSE WHERE ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = M.S AND MOV_IN_NUMLANCTO = M.L;
+                        DELETE FROM MEGA.FIN_MOVFIN WHERE ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = M.S AND MOV_IN_NUMLANCTO = M.L;
+                        DELETE FROM MEGA.FIN_MOVIMENTO WHERE ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = M.S AND MOV_IN_NUMLANCTO = M.L;
+                        IF SQL%ROWCOUNT <> 1 THEN RAISE_APPLICATION_ERROR(-20100, 'Movimento ' || M.L || ' da baixa do cheque nao pode ser apagado.'); END IF;
+                    END LOOP;
+                    DELETE FROM MEGA.GLO_ACAOMOVIMENTO WHERE ORG_TAB_IN_CODIGO = C_ORG_TAB AND ORG_PAD_IN_CODIGO = C_ORG_PAD AND ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND ORG_TAU_ST_CODIGO = C_ORG_TAU AND ACAOM_IN_SEQUENCIA = BX.ACAOM_IN_SEQUENCIA;
+                    SELECT COUNT(*) INTO W_N FROM MEGA.CUS_FIN_CHEQUESCRE_OCO E WHERE E.MOV_IN_NUMLANCTO_REF = BX.MOV_IN_NUMLANCTO AND E.CUSO_ST_OCORRENCIA LIKE 'ESTORNO%' AND E.CUS_IN_SEQUENCIA <> P_SEQ AND E.CUSO_DT_DATA >= SYSDATE - 1/1440;
+                    IF W_N > 0 THEN RAISE_APPLICATION_ERROR(-20100, 'O estorno da baixa ' || BX.MOV_IN_NUMLANCTO || ' atingiria outro cheque (numero repetido entre organizacoes): trate pelo Mega.'); END IF;
+                    SELECT COUNT(*) INTO W_N FROM MEGA.CUS_FIN_CHEQUESCRE_OCO E WHERE E.CUS_IN_SEQUENCIA = P_SEQ AND E.MOV_IN_NUMLANCTO_REF = BX.MOV_IN_NUMLANCTO AND E.CUSO_ST_OCORRENCIA LIKE 'ESTORNO%';
+                    IF W_N = 0 THEN RAISE_APPLICATION_ERROR(-20100, 'O trigger do cheque nao registrou o estorno da baixa ' || BX.MOV_IN_NUMLANCTO || ': trate pelo Mega.'); END IF;
+                    W_SALDO := FIN_PCK_UTILIDADE.F_ATUALIZASALDODOCUMENTO(pOrg => TT.ORG_IN_CODIGO, pSeq => TT.MOV_SEQ_IN_CODIGO, pLancto => TT.MOV_IN_NUMLANCTO, pLanctoVinc => 0);
+                    UPDATE MEGA.CUS_FIN_CHEQUESCRE_OCO SET CHEQ_ST_ESTORNO = 'S'
+                     WHERE CUS_IN_SEQUENCIA = P_SEQ AND MOV_IN_NUMLANCTO_REF = BX.MOV_IN_NUMLANCTO AND CUSO_ST_OCORRENCIA LIKE 'ESTORNO%' AND NVL(CHEQ_ST_ESTORNO, 'N') = 'N';
+                    /* observacao no titulo reaberto (plano F5) */
+                    UPDATE MEGA.FIN_MOVIMENTO
+                       SET MOV_ST_COMPLHIST = SUBSTR('CHEQUE ' || W_NUM || ' DEVOLVIDO ALINEA ' || W_ALI || ' (' || W_APRES || ' APRESENTACAO(OES)) - GESTOR ' || TO_CHAR(SYSDATE, 'DD/MM/YY') || CASE WHEN TRIM(MOV_ST_COMPLHIST) IS NOT NULL THEN ' | ' || TRIM(MOV_ST_COMPLHIST) END, 1, 500)
+                     WHERE ORG_TAB_IN_CODIGO = C_ORG_TAB AND ORG_PAD_IN_CODIGO = C_ORG_PAD AND ORG_IN_CODIGO = TT.ORG_IN_CODIGO AND ORG_TAU_ST_CODIGO = C_ORG_TAU
+                       AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = TT.MOV_SEQ_IN_CODIGO AND MOV_IN_NUMLANCTO = TT.MOV_IN_NUMLANCTO;
+                    W_NREAB := W_NREAB + 1; W_VREAB := W_VREAB + BX.MOV_RE_VALOR;
+                    W_TITS := SUBSTR(W_TITS || CASE WHEN W_TITS IS NOT NULL THEN ', ' END || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' org ' || TT.ORG_IN_CODIGO || ' (saldo ' || VAL(W_SALDO) || ')', 1, 2000);
+                EXCEPTION WHEN OTHERS THEN
+                    IF SQLCODE = -20922 THEN
+                        ROLLBACK TO SP_GFIN_CHQ_PARC;
+                        W_PUL := SUBSTR(W_PUL || CASE WHEN W_PUL IS NOT NULL THEN ', ' END || NVL(TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA, 'lanc ' || O.MOV_IN_NUMLANCTO)
+                                 || ' org ' || O.ORG_IN_CODIGO || ' (' || NVL(REGEXP_SUBSTR(SQLERRM, 'COMISSAO N\. [0-9]+ DO REPRESENTANTE [0-9]+'), 'comissao ja paga') || ')', 1, 1000);
+                    ELSE RAISE; END IF;
+                END;
+            END LOOP;
+            UPDATE MEGA.CCS_TB_GFIN_CHQ_DEV SET DEV_IN_REABERTOS = W_NREAB, DEV_RE_REABERTO = W_VREAB, DEV_ST_TITULOS = W_TITS, DEV_ST_PULADAS = W_PUL WHERE DEV_IN_CODIGO = W_DEV;
+            BEGIN
+                MEGA.GLO_PCK_CONTEXTO.P_SETAVARIAVEL('vUSU_IN_CODIGO', P_USU);
+                MEGA.GLO_PCK_CONTEXTO.P_SETAVARIAVEL('VUSU_IN_CODIGO', P_USU);
+            EXCEPTION WHEN OTHERS THEN NULL;
+            END;
+        END IF;
+        /* funcao local (VAL) nao pode entrar em SQL: monta o detalhe em PL/SQL antes */
+        W_DET := ' | cheque ' || W_NUM || ' apresentacao ' || W_APRES || CASE WHEN W_LOTE IS NOT NULL THEN ' (saiu do lote ' || W_LOTE || ')' END
+              || CASE WHEN W_ACAO = 'A' THEN ' | reabertos ' || W_NREAB || ' R$ ' || VAL(W_VREAB) || ': ' || W_TITS || CASE WHEN W_PUL IS NOT NULL THEN ' | PULADOS (comissao paga): ' || W_PUL END || CASE WHEN W_NPAG > 0 THEN ' | repasse (' || W_NPAG || ') NAO estornado: pelo Mega' END END;
+        UPDATE MEGA.CCS_TB_GFIN_CHQ_LOG SET LOG_RE_VALOR = CH.CHEQR_RE_VALOR, ORG_IN_CODIGO = CH.ORG_IN_CODIGO, FIL_IN_CODIGO = CH.FIL_IN_CODIGO, LOTE_IN_CODIGO = W_LOTE,
+               LOG_ST_DETALHE = SUBSTR(LOG_ST_DETALHE || W_DET, 1, 2000)
+         WHERE LOG_IN_CODIGO = W_LOG;
+        W_MSG := CASE W_ACAO
+                   WHEN 'R' THEN 'Cheque ' || W_NUM || ' reapresentado (' || (W_APRES + 1) || 'a apresentacao), nova Data Pre ' || TO_CHAR(P_NOVA_PRE, 'DD/MM/YYYY') || '.'
+                   WHEN 'A' THEN 'Cheque ' || W_NUM || ' devolvido (alinea ' || W_ALI || '): ' || W_NREAB || ' titulo(s) reaberto(s), R$ ' || VAL(W_VREAB) || CASE WHEN W_TITS IS NOT NULL THEN ' (' || W_TITS || ')' END
+                                 || CASE WHEN W_PUL IS NOT NULL THEN '. PULADOS por comissao ja paga: ' || W_PUL END || CASE WHEN W_NPAG > 0 THEN '. Repasse a fornecedor nao estornado: faca pelo Mega.' END || '.'
+                   ELSE 'Devolucao do cheque ' || W_NUM || ' registrada (alinea ' || W_ALI || ', ' || W_APRES || 'a apresentacao). Aguarda decisao: reapresentar ou reabrir.' END;
+        IF NVL(P_SIMULAR, 'N') = 'S' THEN
+            W_MSG := 'Simulacao sem erro: ' || W_MSG || ' Nada foi gravado.';
+            ROLLBACK TO SP_GFIN_CHQ_DEV;
+            W_ST := 'S';
+        ELSE
+            W_ST := 'B';
+        END IF;
+    EXCEPTION
+        WHEN OTHERS THEN
+            W_MSG := SUBSTR(REGEXP_REPLACE(SQLERRM, '^ORA-2010[0-9]: ', ''), 1, 1500);
+            BEGIN ROLLBACK TO SP_GFIN_CHQ_DEV; EXCEPTION WHEN OTHERS THEN ROLLBACK;
+                MEGA.CCS_P_GFIN_CHQ_LOGA(P_TOKEN, CASE W_ACAO WHEN 'R' THEN 'REAPRESENTA' WHEN 'A' THEN 'REABRE_CR' ELSE 'DEVOLUCAO' END, P_SEQ, NULL, NULL, NULL, 'erro', P_USU, P_LOGIN, W_LOG); END;
+            W_ST := 'X';
+    END;
+    UPDATE MEGA.CCS_TB_GFIN_CHQ_LOG SET LOG_CH_STATUS = W_ST, LOG_ST_MENSAGEM = W_MSG WHERE LOG_IN_CODIGO = W_LOG;
+    COMMIT;
+END CCS_P_GFIN_CHQ_DEVOLUCAO;
+/

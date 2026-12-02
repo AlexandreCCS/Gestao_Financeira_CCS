@@ -308,6 +308,8 @@ export const api = {
   chqLote: (id) => req(`/cheques/lotes/${id}`),
   chqLoteCriar: (body) => req('/cheques/lotes', { method: 'POST', body: JSON.stringify(body) }),
   chqLoteDesfazer: (id, motivo) => req(`/cheques/lotes/${id}`, { method: 'DELETE', body: JSON.stringify({ motivo }) }),
+  chqDevolucao: (body) => req('/cheques/devolucao', { method: 'POST', body: JSON.stringify(body) }),
+  chqDevolucoes: (dias) => req(`/cheques/devolucoes${dias ? `?dias=${dias}` : ''}`),
   chqDetalhe: (seq) => req(`/cheques/${seq}`),
   chqIncluir: (body) => req('/cheques', { method: 'POST', body: JSON.stringify(body) }),
   chqAlterar: (seq, body) => req(`/cheques/${seq}`, { method: 'PUT', body: JSON.stringify(body) }),

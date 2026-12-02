@@ -38,6 +38,7 @@ import Cheques from './pages/cheques/Cheques.jsx';
 import PainelCheques from './pages/cheques/PainelCheques.jsx';
 import BaixaCheques from './pages/cheques/BaixaCheques.jsx';   // [02/12/2026] F2 baixar CR / F3 pagar CP com cheque (mesma tela, tipo R/P)
 import DepositosCheques from './pages/cheques/DepositosCheques.jsx';   // [02/12/2026] F4 lotes de deposito em conta propria
+import DevolucoesCheques from './pages/cheques/DevolucoesCheques.jsx'; // [02/12/2026] F5 devolucao, reapresentacao e reabertura do titulo
 // [30/10/2026 - Alexandre Carvalho] Frete > 2a aprovacao (fluxo novo do frete)
 import AprovacaoFrete from './pages/frete/AprovacaoFrete.jsx';
 import Shell         from './components/Shell.jsx';
@@ -127,6 +128,7 @@ createRoot(document.getElementById('root')).render(
       <Route path="/cheques/baixar-cr" element={<Protect modulo="CHEQUES"><BaixaCheques tipo="R" /></Protect>} />
       <Route path="/cheques/pagar-cp"  element={<Protect modulo="CHEQUES"><BaixaCheques tipo="P" /></Protect>} />
       <Route path="/cheques/depositos" element={<Protect modulo="CHEQUES"><DepositosCheques /></Protect>} />
+      <Route path="/cheques/devolucoes" element={<Protect modulo="CHEQUES"><DevolucoesCheques /></Protect>} />
       <Route path="/admin"        element={<Protect adminOnly><AdminUsuarios /></Protect>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

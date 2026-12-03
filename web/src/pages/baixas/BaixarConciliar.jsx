@@ -126,6 +126,7 @@ export default function BaixarConciliar() {
   const [escolha, setEscolha] = useState({});       // id -> Set(lancto) na seção Decidir
   const [somaLin, setSomaLin] = useState({});       // [02/12/2026] conta de loja: id -> Set(cba) de OUTRAS linhas do banco somadas a esta
   const [filtroLin, setFiltroLin] = useState({});   // [02/12/2026] filtro da lista "somar com outra linha do banco"
+  const [periodo, setPeriodo] = useState({});       // [03/12/2026] conta de loja: id -> { de, ate } das duas listas (padrao: o dia da linha do banco)
   const [manual, setManual]   = useState({});       // [28/10/2026] id -> títulos escolhidos no painel de busca (o item vira "pronto")
   const [lanc, setLanc]       = useState({});       // [28/10/2026] id -> { tipo: ADCLI|ADFOR|TRANSF, agn, nome, classe, ccusto, cba2, conta_nome } (flag marcada)
   const fileRef = useRef(null);
@@ -247,6 +248,11 @@ export default function BaixarConciliar() {
   const conciliarEscolhidos = (item, movs, extras = []) => { const ls = [...(item.linhas || []), ...extras], tot = r2(ls.reduce((s, l) => s + Number(l.valor || 0), 0));
     pedirConfirmacao([{ ref: item.id, conta, movs: movs.map(m => ({ seq: m.seq, lancto: m.lancto })), cbas: ls.map(l => l.cba) }], api.bxcConciliar, 'Conciliar no Mega?', `${fmtN(movs.length)} lançamento(s) do Mega × ${fmtN(ls.length)} linha(s) do extrato · ${fmt(tot)}. Não baixa nada: só concilia.`); };
   // [02/12/2026] linhas do banco de OUTROS itens que podem somar com esta: mesma natureza, ate 5 dias (a procedure confere a janela de novo)
+  // [03/12/2026] pedido da Quality: as listas do cartao de loja mostram so o DIA da linha do banco; "de - ate" amplia, ate a janela de 5 dias
+  // (o motor so traz lancamentos a +-5 dias e a CCS_P_GFIN_BXC_CONC recusa lote com datas a mais de BXC_JANELA_DIAS de distancia)
+  const JAN_LOJA = 5;
+  const perDe = item => { const d = String(item.data).slice(0, 10); return periodo[item.id] || { de: d, ate: d }; };
+  const noPer = (data, p) => { const d = String(data).slice(0, 10); return d >= p.de && d <= p.ate; };
   const difDias = (a, b) => Math.round((new Date(`${String(a).slice(0, 10)}T12:00:00Z`) - new Date(`${String(b).slice(0, 10)}T12:00:00Z`)) / 864e5);
   const linhasOutras = item => { const nat = item.linhas?.[0]?.natureza, proprias = new Set((item.linhas || []).map(l => l.cba)), vistas = new Set();
     return (dados?.itens || []).filter(o => o.id !== item.id && !o.depdin && !o.chdev && res[o.id]?.status !== 'B').flatMap(o => o.linhas || [])
@@ -483,12 +489,23 @@ export default function BaixarConciliar() {
               {item.situacao === 'decidir' && item.loja && !item.depdin && (
                 <div className="space-y-1">
                   <div className="text-[11px] uppercase tracking-wider text-gray-500">Conciliar com lançamentos do Mega (conta de loja: os títulos já foram baixados)</div>
+                  {(() => { const p = perDe(item), d0 = String(item.data).slice(0, 10), mn = somaDias(d0, -JAN_LOJA), mx = somaDias(d0, JAN_LOJA);
+                    const muda = (k, v) => { if (!v) return; const n = { ...p, [k]: v < mn ? mn : v > mx ? mx : v }; if (n.de > n.ate) { if (k === 'de') n.ate = n.de; else n.de = n.ate; } setPeriodo(x => ({ ...x, [item.id]: n })); };
+                    return <div className="flex flex-wrap items-center gap-2 text-xs text-gray-400">
+                      <span>Período</span>
+                      <input type="date" className="input py-0.5 text-xs w-[8.5rem]" value={p.de} min={mn} max={mx} onChange={e => muda('de', e.target.value)} />
+                      <span>até</span>
+                      <input type="date" className="input py-0.5 text-xs w-[8.5rem]" value={p.ate} min={mn} max={mx} onChange={e => muda('ate', e.target.value)} />
+                      {(p.de !== d0 || p.ate !== d0) && <button className="text-prim-300 hover:text-white" onClick={() => setPeriodo(x => { const n = { ...x }; delete n[item.id]; return n; })}>só o dia {fmtBr(d0)}</button>}
+                      <span className="text-gray-600">(até {JAN_LOJA} dias da data do banco)</span>
+                    </div>; })()}
                   {(item.movs_pool || []).length === 0 && <div className="text-xs text-gray-500">Nenhum lançamento pendente na conta perto desta data. Lance pelo Mega ou use as opções de lançamento acima.</div>}
-                  {(item.movs_pool || []).length > 0 && <input className="input w-full py-1 text-xs" placeholder={`Filtrar ${fmtN(item.movs_pool.length)} lançamento(s): cliente, documento, tipo ou valor (ex.: 996,00) e Enter`} defaultValue={filtroPool[item.id] || ''}
+                  {(item.movs_pool || []).length > 0 && <input className="input w-full py-1 text-xs" placeholder={`Filtrar ${fmtN(item.movs_pool.filter(m => noPer(m.data, perDe(item))).length)} lançamento(s) do período: cliente, documento, tipo ou valor (ex.: 996,00) e Enter`} defaultValue={filtroPool[item.id] || ''}
                     onKeyDown={e => { if (e.key === 'Enter') { const v = e.currentTarget.value; setFiltroPool(f => ({ ...f, [item.id]: v })); } }} onBlur={e => { const v = e.currentTarget.value; if (v !== (filtroPool[item.id] || '')) setFiltroPool(f => ({ ...f, [item.id]: v })); }} />}
                   <div className="max-h-72 overflow-y-auto pr-1 space-y-0.5">
                   {(() => { const sel = escolha[item.id] || new Set(); const fq = String(filtroPool[item.id] || '').trim().toUpperCase(); const fv = fq.replace(/\./g, '').replace(',', '.');
-                    const lista = (item.movs_pool || []).filter(m => sel.has(m.lancto) || !fq || `${m.contraparte} ${m.hist} ${m.doc} ${m.tpd}`.toUpperCase().includes(fq) || (Number.isFinite(Number(fv)) && fv !== '' && String(Number(m.vl).toFixed(2)).startsWith(String(Number(fv)))));
+                    const per = perDe(item);
+                    const lista = (item.movs_pool || []).filter(m => sel.has(m.lancto) || (noPer(m.data, per) && (!fq || `${m.contraparte} ${m.hist} ${m.doc} ${m.tpd}`.toUpperCase().includes(fq) || (Number.isFinite(Number(fv)) && fv !== '' && String(Number(m.vl).toFixed(2)).startsWith(String(Number(fv)))))));
                     return <>{lista.slice(0, 120).map(m => {
                     return <label key={m.lancto} className="flex items-center gap-2 text-xs cursor-pointer">
                       <input type="checkbox" className="accent-prim-500" checked={sel.has(m.lancto)} onChange={() => setEscolha(e => ({ ...e, [item.id]: toggle(sel, m.lancto) }))} />
@@ -499,14 +516,14 @@ export default function BaixarConciliar() {
                   </div>
                   {/* [02/12/2026] Quality, conta de loja: pedido pago em 2 PIX (DOUGLAS 1.592,24 + MAYARA 500,00 em 04/11) x 1 baixa automatica de 2.092,24.
                       Marcar aqui as outras linhas do banco do mesmo pagamento: o alvo do "marcado" vira a soma das linhas. */}
-                  {(() => { const outras = linhasOutras(item); if (!outras.length) return null;
+                  {(() => { const outras = linhasOutras(item); if (!outras.length) return null; const per = perDe(item), nPer = outras.filter(l => noPer(l.data, per)).length;
                     const selL = somaLin[item.id] || new Set(), aberto = selL.size > 0 || filtroLin[item.id] !== undefined;
                     if (!aberto) return <button className="text-xs text-prim-300 hover:text-white pt-1" onClick={() => setFiltroLin(f => ({ ...f, [item.id]: '' }))}>+ Somar com outra linha do banco (pagamento em mais de um PIX)</button>;
                     const fq = String(filtroLin[item.id] || '').trim().toUpperCase(), fv = fq.replace(/\./g, '').replace(',', '.');
-                    const lista = outras.filter(l => selL.has(l.cba) || !fq || `${l.historico} ${l.documento || ''}`.toUpperCase().includes(fq) || (fv !== '' && Number.isFinite(Number(fv)) && Number(l.valor).toFixed(2).startsWith(String(Number(fv)))));
+                    const lista = outras.filter(l => selL.has(l.cba) || (noPer(l.data, per) && (!fq || `${l.historico} ${l.documento || ''}`.toUpperCase().includes(fq) || (fv !== '' && Number.isFinite(Number(fv)) && Number(l.valor).toFixed(2).startsWith(String(Number(fv)))))));
                     return <div className="space-y-1 pt-2">
-                      <div className="text-[11px] uppercase tracking-wider text-gray-500">Somar com outras linhas do banco (até 5 dias)</div>
-                      <input className="input w-full py-1 text-xs" placeholder={`Filtrar ${fmtN(outras.length)} linha(s): nome no histórico ou valor (ex.: 500,00) e Enter`} defaultValue={filtroLin[item.id] || ''}
+                      <div className="text-[11px] uppercase tracking-wider text-gray-500">Somar com outras linhas do banco (mesmo período)</div>
+                      <input className="input w-full py-1 text-xs" placeholder={`Filtrar ${fmtN(nPer)} linha(s) do período: nome no histórico ou valor (ex.: 500,00) e Enter`} defaultValue={filtroLin[item.id] || ''}
                         onKeyDown={e => { if (e.key === 'Enter') { const v = e.currentTarget.value; setFiltroLin(f => ({ ...f, [item.id]: v })); } }} onBlur={e => { const v = e.currentTarget.value; if (v !== (filtroLin[item.id] || '')) setFiltroLin(f => ({ ...f, [item.id]: v })); }} />
                       <div className="max-h-48 overflow-y-auto pr-1 space-y-0.5">
                         {lista.slice(0, 60).map(l => <label key={l.cba} className="flex items-center gap-2 text-xs cursor-pointer">

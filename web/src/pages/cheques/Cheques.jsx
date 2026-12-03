@@ -82,11 +82,18 @@ function Formulario({ inicial, filiais, travado, onFechar, onGravado }) {
     setRodando(true); setErro('');
     try {
       const r = f.seq ? await api.chqAlterar(f.seq, { ...corpo(), simular }) : await api.chqIncluir({ ...corpo(), simular });
-      if (simular) setSim(r);
+      if (simular) { setSim(r); setRodando(false); return r; }
       else if (r.status === 'B') onGravado(r);
       else setErro(r.mensagem || 'Recusado.');
     } catch (e) { setErro(e.detalhe || e.message || 'Falha ao gravar.'); }
     setRodando(false);
+    return null;
+  }
+  // [03/12/2026] Quality: "Gravar cheque nao esta funcionando" - o botao so liberava depois do Simular e parecia ativo (verde) mesmo travado.
+  // Agora Gravar valida (simula) e, se o Mega aceitar, grava no mesmo clique; se recusar, mostra o motivo e nao grava.
+  async function gravar() {
+    const v = sim && sim.status === 'S' ? sim : await rodar(true);
+    if (v && v.status === 'S') await rodar(false);
   }
   return (
     <div className="fixed inset-0 z-30 bg-black/60 flex items-start justify-center overflow-auto p-4" onMouseDown={e => { if (e.target === e.currentTarget) onFechar(); }}>
@@ -118,7 +125,7 @@ function Formulario({ inicial, filiais, travado, onFechar, onGravado }) {
         <div className="flex gap-2 justify-end">
           <button className="btn-ghost text-xs" disabled={rodando} onClick={onFechar}>Cancelar</button>
           <button className="btn-ghost text-xs" disabled={rodando} onClick={() => rodar(true)}>{rodando ? <Loader2 size={13} className="animate-spin" /> : null} Simular</button>
-          <button className="btn-prim text-xs" disabled={rodando || !sim || sim.status !== 'S'} title={!sim || sim.status !== 'S' ? 'Simule antes de gravar' : ''} onClick={() => rodar(false)}>{f.seq ? 'Gravar alteração' : 'Gravar cheque'}</button>
+          <button className="btn-prim text-xs disabled:opacity-50" disabled={rodando} title="Valida no Mega e grava" onClick={gravar}>{rodando ? <Loader2 size={13} className="animate-spin" /> : null} {f.seq ? 'Gravar alteração' : 'Gravar cheque'}</button>
         </div>
       </div>
     </div>

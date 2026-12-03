@@ -44,7 +44,9 @@ export default function BaixaCheques({ tipo }) {
   const chaveT = t => `${t.org}:${t.tab}:${t.mseq}:${t.lanc}`;
 
   useEffect(() => { api.chqFiltros().then(r => { setFiltros(r); if (r.filiais?.length) setFil(String(r.filiais[0].fil)); }).catch(e => setErro(e.detalhe || e.message)); }, []);
-  const carregarCheques = () => { if (!fil) return; setCheques(null); api.chqLista({ fil, status: 'B', com_saldo: tipo, situacao: 'A_COMPENSAR,DISPONIVEL,REPASSE_PARCIAL', q: busca, limite: 400 }).then(r => setCheques(r.itens || [])).catch(e => { setCheques([]); setErro(e.detalhe || e.message); }); };
+  // [03/12/2026] RECEBER: saldo a receber e saldo a pagar sao independentes (como no Mega). Cheque ja repassado ao fornecedor (REPASSADO,
+  // saldo a pagar 0) ainda pode baixar o contas a receber; o filtro de carteira so vale para o PAGAR. Devolvido fica fora pelo status B.
+  const carregarCheques = () => { if (!fil) return; setCheques(null); api.chqLista({ fil, status: 'B', com_saldo: tipo, ...(R ? {} : { situacao: 'A_COMPENSAR,DISPONIVEL,REPASSE_PARCIAL' }), q: busca, limite: 400 }).then(r => setCheques(r.itens || [])).catch(e => { setCheques([]); setErro(e.detalhe || e.message); }); };
   useEffect(() => { carregarCheques(); }, [fil]);
   useEffect(() => { api.chqBaixas(tipo, 30).then(r => setHist(r.itens || [])).catch(() => setHist([])); }, [tipo, res]);
 

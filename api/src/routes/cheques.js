@@ -106,8 +106,16 @@ export default async function chequesRoutes(app) {
     const q = ascii(p.q || '', 60).toUpperCase();
     if (q) {
       const dig = q.replace(/\D/g, '');
+      // [03/12/2026] Quality: busca por VALOR e por CODIGO DO AGENTE (cheque de teste 10,00 do agente 1000 nao aparecia).
+      // "10,00" / "1.234,56" / "10.50" = so valor (antes virava "1000" e achava conta/numero com 1000); numero puro = numero, conta, seq,
+      // codigo do agente ou valor inteiro.
+      const dinheiro = /^\d{1,3}(\.\d{3})*,\d{1,2}$|^\d+,\d{1,2}$|^\d+\.\d{1,2}$/.test(q);
+      const val = dinheiro ? Number(/,/.test(q) ? q.replace(/\./g, '').replace(',', '.') : q) : null;
+      const soDig = /^\d+$/.test(q);
       w.push(`(UPPER(V.EMITENTE) LIKE '%${q}%' OR UPPER(V.AGN_NOME) LIKE '%${q}%' OR UPPER(V.AGN_FANTASIA) LIKE '%${q}%'
-               ${dig ? `OR LTRIM(V.NUMERO, '0') LIKE '%${dig.replace(/^0+/, '')}%' OR V.CONTA LIKE '%${dig}%' OR V.SEQ = ${Number(dig) || 0}` : ''})`);
+               ${dinheiro && Number.isFinite(val) ? `OR V.VALOR = ${val}` : ''}
+               ${dig && !dinheiro ? `OR LTRIM(V.NUMERO, '0') LIKE '%${dig.replace(/^0+/, '')}%' OR V.CONTA LIKE '%${dig}%' OR V.SEQ = ${Number(dig) || 0}` : ''}
+               ${soDig && dig.length <= 9 ? `OR V.AGN = ${Number(dig)} OR V.VALOR = ${Number(dig)}` : ''})`);
     }
     const limite = Math.min(Math.max(num(p.limite) || 300, 50), 2000);
     const rows = await megaQuery(`

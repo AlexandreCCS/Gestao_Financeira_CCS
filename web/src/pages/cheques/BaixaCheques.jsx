@@ -87,12 +87,15 @@ export default function BaixaCheques({ tipo }) {
     setRodando(true); setErro('');
     try {
       const r = await api.chqBaixa({ tipo, org, fil: Number(fil), data: R ? undefined : data, simular, itens: itens.filter(x => !x.erro).map(x => ({ seq: x.seq, tab: x.tab, mseq: x.mseq, lanc: x.lanc, valor: x.valor })) });
-      if (simular) setSim(r);
+      if (simular) { setSim(r); setRodando(false); return r; }
       else if (r.status === 'B') { setRes(r); setSel({}); setAloc({}); setTitulos(null); setAgn(null); setAgnNome(''); setSim(null); carregarCheques(); }
       else setErro(r.mensagem || 'Recusado.');
     } catch (e) { setErro(e.detalhe || e.message || 'Falha.'); }
     setRodando(false);
+    return null;
   }
+  // [03/12/2026] Quality: o botao principal so liberava depois do Simular e parecia ativo (verde) travado. Agora valida e grava no mesmo clique.
+  async function executar() { const v = sim && sim.status === 'S' ? sim : await rodar(true); if (v && v.status === 'S') await rodar(false); }
   const listaCheques = (cheques || []).filter(c => casaCheque(c, busca));
 
   return (
@@ -166,7 +169,7 @@ export default function BaixaCheques({ tipo }) {
         {sim && <div className={`text-sm rounded-lg p-3 flex items-start gap-2 ${sim.status === 'S' ? 'bg-emerald-900/30 text-emerald-200' : 'bg-rose-900/40 text-rose-200'}`}>{sim.status === 'S' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}<span>{sim.mensagem}</span></div>}
         <div className="flex gap-2 justify-end">
           <button className="btn-ghost text-xs" disabled={rodando || !podeSimular} onClick={() => rodar(true)}>{rodando ? <Loader2 size={13} className="animate-spin" /> : null} Simular</button>
-          <button className="btn-prim text-xs" disabled={rodando || !sim || sim.status !== 'S'} title={!sim || sim.status !== 'S' ? 'Simule antes de gravar' : ''} onClick={() => rodar(false)}>{R ? 'Baixar no Mega' : 'Pagar no Mega'}</button>
+          <button className="btn-prim text-xs disabled:opacity-50" disabled={rodando} title="Valida no Mega e grava" onClick={executar}>{rodando ? <Loader2 size={13} className="animate-spin" /> : null} {R ? 'Baixar no Mega' : 'Pagar no Mega'}</button>
         </div>
       </div>
 

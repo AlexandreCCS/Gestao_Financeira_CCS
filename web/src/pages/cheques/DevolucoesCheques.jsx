@@ -52,12 +52,15 @@ export default function DevolucoesCheques() {
     setRodando(true); setErro('');
     try {
       const r = await api.chqDevolucao({ seq: chq.seq, data: f.data, alinea: f.alinea, acao: f.acao, nova_pre: f.acao === 'R' ? f.nova_pre : undefined, obs: f.obs, simular });
-      if (simular) setSim(r);
+      if (simular) { setSim(r); setRodando(false); return r; }
       else if (r.status === 'B') { setRes(r); setSim(null); setChq(null); setF({ data: hojeIso(), alinea: '11', acao: 'N', nova_pre: '', obs: '' }); }
       else setErro(r.mensagem || 'Recusado.');
     } catch (e) { setErro(e.detalhe || e.message || 'Falha.'); }
     setRodando(false);
+    return null;
   }
+  // [03/12/2026] Quality: o botao principal so liberava depois do Simular e parecia ativo (verde) travado. Agora valida e grava no mesmo clique.
+  async function executar() { const v = sim && sim.status === 'S' ? sim : await rodar(true); if (v && v.status === 'S') await rodar(false); }
   const tratar = (d, acao) => { setChq({ seq: d.seq, numero: d.numero, emitente: d.emitente, valor: d.valor, situacao: d.situacao, status: d.status }); setF({ data: d.dt || hojeIso(), alinea: d.alinea || '11', acao, nova_pre: '', obs: '' }); setSim(null); window.scrollTo({ top: 0, behavior: 'smooth' }); };
 
   return (
@@ -100,7 +103,7 @@ export default function DevolucoesCheques() {
           {sim && <div className={`text-sm rounded-lg p-3 flex items-start gap-2 ${sim.status === 'S' ? 'bg-emerald-900/30 text-emerald-200' : 'bg-rose-900/40 text-rose-200'}`}>{sim.status === 'S' ? <CheckCircle2 size={16} className="mt-0.5" /> : <AlertTriangle size={16} className="mt-0.5" />}<span>{sim.mensagem}</span></div>}
           <div className="flex gap-2 justify-end">
             <button className="btn-ghost text-xs" disabled={rodando || !chq || (f.acao === 'R' && !f.nova_pre)} onClick={() => rodar(true)}>{rodando ? <Loader2 size={13} className="animate-spin" /> : null} Simular</button>
-            <button className="btn-prim text-xs" disabled={rodando || !sim || sim.status !== 'S'} title={!sim || sim.status !== 'S' ? 'Simule antes de gravar' : ''} onClick={() => rodar(false)}>{f.acao === 'R' ? 'Reapresentar' : f.acao === 'A' ? 'Reabrir título' : 'Registrar devolução'}</button>
+            <button className="btn-prim text-xs disabled:opacity-50" disabled={rodando} title="Valida no Mega e grava" onClick={executar}>{rodando ? <Loader2 size={13} className="animate-spin" /> : null} {f.acao === 'R' ? 'Reapresentar' : f.acao === 'A' ? 'Reabrir título' : 'Registrar devolução'}</button>
           </div>
         </div>
       </div>

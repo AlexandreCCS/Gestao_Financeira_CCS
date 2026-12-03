@@ -56,12 +56,15 @@ export default function DepositosCheques() {
     setRodando(true); setErro('');
     try {
       const r = await api.chqLoteCriar({ org, fil: Number(fil), cta: Number(cta), data, obs, confirma_pre: confPre, simular, seqs: selecionados.map(c => c.seq) });
-      if (simular) setSim(r);
+      if (simular) { setSim(r); setRodando(false); return r; }
       else if (r.status === 'B') { setRes(r); setSel({}); setSim(null); setObs(''); setConfPre(false); carregarCheques(); }
       else setErro(r.mensagem || 'Recusado.');
     } catch (e) { setErro(e.detalhe || e.message || 'Falha.'); }
     setRodando(false);
+    return null;
   }
+  // [03/12/2026] Quality: o botao principal so liberava depois do Simular e parecia ativo (verde) travado. Agora valida e grava no mesmo clique.
+  async function executar() { const v = sim && sim.status === 'S' ? sim : await rodar(true); if (v && v.status === 'S') await rodar(false); }
   async function confirmarDesfazer() {
     setRodando(true);
     try { const r = await api.chqLoteDesfazer(desfazer.id, desfazer.motivo); if (r.status === 'B') { setDesfazer(null); setAberto(null); carregarLotes(); carregarCheques(); } else setErro(r.mensagem); } catch (e) { setErro(e.detalhe || e.message); }
@@ -110,7 +113,7 @@ export default function DepositosCheques() {
           {sim && <div className={`text-sm rounded-lg p-3 flex items-start gap-2 ${sim.status === 'S' ? 'bg-emerald-900/30 text-emerald-200' : 'bg-rose-900/40 text-rose-200'}`}>{sim.status === 'S' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}<span>{sim.mensagem}</span></div>}
           <div className="flex gap-2 justify-end">
             <button className="btn-ghost text-xs" disabled={rodando || !selecionados.length || !cta} onClick={() => rodar(true)}>{rodando ? <Loader2 size={13} className="animate-spin" /> : null} Simular</button>
-            <button className="btn-prim text-xs" disabled={rodando || !sim || sim.status !== 'S'} title={!sim || sim.status !== 'S' ? 'Simule antes de gravar' : ''} onClick={() => rodar(false)}>Gravar lote</button>
+            <button className="btn-prim text-xs disabled:opacity-50" disabled={rodando} title="Valida no Mega e grava" onClick={executar}>{rodando ? <Loader2 size={13} className="animate-spin" /> : null} Gravar lote</button>
           </div>
           <div className="text-[11px] text-gray-600">Modo atual: registro no Gestor. Sem movimento no Mega; os saldos do cheque não mudam. Desfazer é livre enquanto o cheque não for devolvido ou repassado.</div>
         </div>

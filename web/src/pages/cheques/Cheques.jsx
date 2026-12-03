@@ -161,10 +161,11 @@ function Detalhe({ seq, filiais, onFechar, onMudou }) {
             {[['Filial', `${c.fil}`], ['Cliente', `${c.agn} · ${c.agn_nome}`], ['Emitente', c.emitente || '—'], ['CPF/CNPJ', c.cpfcnpj || '—'],
               ['Valor', fmt(c.valor)], ['Saldo a receber', fmt(c.saldo_rec)], ['Saldo a pagar', fmt(c.saldo_pag)],
               ['Emissão', fmtBr(c.dt_emissao)], ['Data Pré', fmtBr(c.dt_pre)], ['Cadastro (Mega)', fmtBr(c.dt_cadastro)], ['Banco', `${c.banco} ${c.banco_nome || ''}`],
-              ['Tipo', c.tipo === 'D' ? 'Dinheiro' : 'Cheque'], ['Apresentações', fmtN(c.apresent)], ['Lote de depósito', c.lote || '—'], ['Incluído', `${fmtHr(c.dt_inc)} (usu ${c.inc_usu || '?'})`],
+              ['Tipo', c.tipo === 'D' ? 'Dinheiro' : 'Cheque'], ['Apresentações', fmtN(c.apresent)], ['Depositado em', d.deposito ? `${d.deposito.conta} · ${d.deposito.conta_nome} · ${fmtBr(d.deposito.data)} (lote ${d.deposito.lote})` : (c.lote ? `lote ${c.lote}` : '—')], ['Incluído', `${fmtHr(c.dt_inc)} (usu ${c.inc_usu || '?'})`],
               ['Alterado', `${fmtHr(c.dt_alt)} (usu ${c.alt_usu || '?'})`], ['Obs', c.obs || '—']].map(([k, v]) => (
               <div key={k} className="card p-3"><div className="text-[11px] uppercase tracking-wider text-gray-500">{k}</div><div className="text-gray-100 break-words">{v}</div></div>))}
           </div>
+          {d.deposito && <div className="text-sm rounded-lg px-3 py-2 bg-sky-900/30 border border-sky-700/40 text-sky-100">Depositado na conta <b>{d.deposito.conta} · {d.deposito.conta_nome}</b> em {fmtBr(d.deposito.data)} · lote {d.deposito.lote}{d.deposito.login ? ` · por ${d.deposito.login}` : ''}</div>}
           {c.codbarras && <div className="text-xs text-gray-500 font-mono">código de barras: {c.codbarras}</div>}
           <div className="flex gap-2">
             <button className="btn-prim text-xs py-1.5" onClick={() => setEditar(true)}><Pencil size={13} /> Editar</button>

@@ -315,7 +315,7 @@ export default async function chequesRoutes(app) {
     if (!temModulo(req.user, MOD)) return nega(reply);
     const seq = num(req.params.seq);
     if (!seq) return reply.code(400).send({ error: 'seq_invalida', message: 'Sequencia invalida.' });
-    const [chq, oco, logs, logMega] = await Promise.all([
+    const [chq, oco, logs, logMega, dep] = await Promise.all([
       megaQuery(`SELECT ${COLS} FROM MEGA.CCS_VW_GFIN_CHQ V WHERE V.SEQ = ${seq}`),
       megaQuery(`SELECT O.CUSO_IN_CODIGO ID, SUBSTR(O.CUSO_ST_OCORRENCIA, 1, 300) TEXTO, TO_CHAR(O.CUSO_DT_DATA,'YYYY-MM-DD HH24:MI') DT, O.CUSO_RE_VALOR VALOR, O.CUSO_ST_TPCONTA TPCONTA,
                          O.MOV_IN_NUMLANCTO TITULO, O.MOV_IN_NUMLANCTO_REF REF, O.CHEQR_IN_CTRLBAIXAREC CTRL_REC, O.CHEQR_IN_CTRLBAIXAPAG CTRL_PAG, O.CHEQ_ST_ESTORNO ESTORNO,
@@ -326,6 +326,10 @@ export default async function chequesRoutes(app) {
                     FROM MEGA.CCS_TB_GFIN_CHQ_LOG L WHERE L.CUS_IN_SEQUENCIA = ${seq} ORDER BY L.LOG_IN_CODIGO DESC`),
       megaQuery(`SELECT G.LOG_ST_OPERACAO OP, TO_CHAR(G.LOG_DT_DATA,'YYYY-MM-DD HH24:MI') DT, TO_CHAR(G.CHEQR_DT_DATA_OLD,'YYYY-MM-DD') DE, TO_CHAR(G.CHEQR_DT_DATA_NEW,'YYYY-MM-DD') PARA, G.USU_IN_CODIGO USU
                     FROM MEGA.CUS_FIN_CHEQUESCRE_LOG G WHERE G.CUS_IN_SEQUENCIA = ${seq} ORDER BY G.LOG_DT_DATA DESC FETCH FIRST 50 ROWS ONLY`),
+      // [03/12/2026] Quality: "onde eu vejo em qual conta esse cheque foi depositado?" - conta, data e status do lote atual do cheque
+      megaQuery(`SELECT L.LOTE_IN_CODIGO LOTE, L.CTA_AGN_IN_CODIGO CTA, (SELECT SUBSTR(MAX(A.AGN_ST_NOME), 1, 80) FROM MEGA.GLO_AGENTES A WHERE A.AGN_TAB_IN_CODIGO = 53 AND A.AGN_PAD_IN_CODIGO = 1 AND A.AGN_IN_CODIGO = L.CTA_AGN_IN_CODIGO) CTA_NOME,
+                         TO_CHAR(L.LOTE_DT_DEPOSITO,'YYYY-MM-DD') DT, L.LOTE_CH_STATUS ST, L.USU_ST_LOGIN LOGIN
+                    FROM MEGA.CCS_TB_GFIN_CHQ_LOTE L WHERE L.LOTE_IN_CODIGO = (SELECT MAX(V.LOTE) FROM MEGA.CCS_VW_GFIN_CHQ V WHERE V.SEQ = ${seq})`).catch(() => []),
     ]);
     if (!chq.length) return reply.code(404).send({ error: 'nao_encontrado', message: 'Cheque nao encontrado.' });
     return {
@@ -334,6 +338,7 @@ export default async function chequesRoutes(app) {
                                    ctrl: num(r.CTRL_REC) || num(r.CTRL_PAG) || null, estorno: r.ESTORNO === 'S', dt_cheque: r.DT_CHEQUE || null })),
       logs: logs.map(r => ({ id: num(r.ID), acao: r.ACAO, status: r.ST, dt: r.DT, login: r.LOGIN || '', valor: num(r.VALOR), mensagem: r.MSG || '', detalhe: r.DET || '', lote: r.LOTE ? num(r.LOTE) : null })),
       log_mega: logMega.map(r => ({ op: r.OP, dt: r.DT, de: r.DE || null, para: r.PARA || null, usu: r.USU ? num(r.USU) : null })),
+      deposito: dep[0] ? { lote: num(dep[0].LOTE), conta: num(dep[0].CTA), conta_nome: dep[0].CTA_NOME || '', data: dep[0].DT || null, status: dep[0].ST || '', login: dep[0].LOGIN || '' } : null,
     };
   });
 

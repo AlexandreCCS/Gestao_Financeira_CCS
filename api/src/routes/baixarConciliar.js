@@ -636,13 +636,16 @@ export async function motor(agn, filtro = {}) {
     const aplic = INFORMATIVOS.has(l.tpd) || loteAplicacao(l);
     // 2) de-para: movimento real
     const dep = depAtivos.find(d => (!aplic || d.hist_like) && d.tpd === l.tpd && d.natureza === l.nat && (!d.banco || d.banco === l.banco) && (!d.conta || d.conta === conta.agn_id) && (!d.hist_like || l.hist.toUpperCase().includes(d.hist_like.toUpperCase())));
-    if (dep) {
-      const ok = !!dep.classe && (dep.agn_id || conta.agn_banco);
+    const pushDep = () => { const ok = !!dep.classe && (dep.agn_id || conta.agn_banco);
       itens.push({ ...it, situacao: ok ? 'real' : 'decidir', tipo: 'A', confianca: ok ? 'alta' : 'baixa', depara: dep, selecionado: ok && dep.auto,
-        motivo: ok ? `${dep.historico || dep.tpd}: lanca ${dep.acao === 710 ? 'saida' : 'entrada'} avulsa na classe ${dep.classe} e concilia` : 'De-para sem classe financeira ou sem agente contraparte: configure em Baixar e conciliar > Configuracao' });
-      continue;
-    }
-    if (aplic) { itens.push({ ...it, situacao: 'informativo', tipo: 'I', confianca: 'alta', motivo: motivoAplic(l) }); continue; }
+        motivo: ok ? `${dep.historico || dep.tpd}: lanca ${dep.acao === 710 ? 'saida' : 'entrada'} avulsa na classe ${dep.classe} e concilia` : 'De-para sem classe financeira ou sem agente contraparte: configure em Baixar e conciliar > Configuracao' }); };
+    // [03/12/2026] Quality 04/11: "TAR MANUT CONTA" 87,00 e "TAR PIX QR LIQ" com o PGTOM ja lancado pela tela do Mega (1657/1659) apareciam so como
+    // "lancar pelo de-para" (e o robo, com de-para automatico, lancaria DE NOVO). O de-para vinha antes do passo 3 e nunca olhava o Mega.
+    // Agora: se ha lancamento pendente no Mega com o mesmo valor e natureza na janela, segue para o passo 3 (conciliar); o de-para so lanca
+    // quando nao ha nada no Mega. Se o passo 3 nao ficar com o par (outra linha mais perto), volta para o de-para (nunca cai em titulos).
+    const depJaNoMega = dep && movs.some(m => !m.usado && m.nat === (l.nat === 'D' ? 'C' : 'D') && Math.abs(m.vl - l.vl) < 0.005 && Math.abs(dias(m.data, l.data)) <= P.janela);
+    if (dep && !depJaNoMega) { pushDep(); continue; }
+    if (aplic && !dep) { itens.push({ ...it, situacao: 'informativo', tipo: 'I', confianca: 'alta', motivo: motivoAplic(l) }); continue; }
     // 3) ja existe o lancamento no Mega: so conciliar. [26/10/2026] por NIVEIS (antes: so valor + natureza +-janela, o mais proximo,
     //    marcado e no robo). Nivel 1 = alta (robo); 2 = media (marcado, confirma); 3 = baixa (o usuario escolhe entre os candidatos).
     const natMega = l.nat === 'D' ? 'C' : 'D';
@@ -700,6 +703,7 @@ export async function motor(agn, filtro = {}) {
       }
       continue;
     }
+    if (dep) { pushDep(); continue; }   // [03/12/2026] linha com de-para que o passo 3 nao casou: lancamento pelo de-para, como antes
     // 4) lote de cobranca: soma das baixas do retorno. [29/10/2026] so baixas COB (antes qualquer entrada do dia: depositos e transferencias
     //    fechavam a soma por coincidencia); o dia inteiro fechado ja saiu no passo 0, aqui sobra o que nao fecha (o usuario confere)
     if (linhaCob(l)) {

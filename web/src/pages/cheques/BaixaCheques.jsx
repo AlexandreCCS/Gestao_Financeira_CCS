@@ -8,6 +8,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, RefreshCw, Loader2, X, CheckCircle2, AlertTriangle, Wand2, History } from 'lucide-react';
 import { api } from '../../api/client';
 import { Badge, SITCR } from './Cheques.jsx';
+import { casaCheque } from './chequeBusca';
 
 const fmt   = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN  = v => Number(v || 0).toLocaleString('pt-BR');
@@ -90,7 +91,7 @@ export default function BaixaCheques({ tipo }) {
     } catch (e) { setErro(e.detalhe || e.message || 'Falha.'); }
     setRodando(false);
   }
-  const listaCheques = (cheques || []).filter(c => !busca || `${c.numero} ${c.emitente} ${c.agn_nome} ${c.seq}`.toUpperCase().includes(busca.toUpperCase()));
+  const listaCheques = (cheques || []).filter(c => casaCheque(c, busca));
 
   return (
     <div className="p-6 space-y-5 max-w-[1500px] mx-auto">
@@ -112,7 +113,7 @@ export default function BaixaCheques({ tipo }) {
         {/* 1. cheques */}
         <div className="card p-4 space-y-3">
           <div className="flex items-center gap-2"><h2 className="text-sm font-semibold text-gray-200">1. Cheques na carteira {R ? 'com saldo a receber' : 'com saldo a pagar'}</h2>
-            <div className="ml-auto flex items-center gap-1 input w-64 py-1"><Search size={13} className="text-gray-500" /><input className="flex-1 bg-transparent outline-none text-xs" placeholder="filtrar número, emitente, cliente" value={busca} onChange={e => setBusca(e.target.value)} /></div></div>
+            <div className="ml-auto flex items-center gap-1 input w-64 py-1"><Search size={13} className="text-gray-500" /><input className="flex-1 bg-transparent outline-none text-xs" placeholder="nº, emitente, cliente (nome ou código), CNPJ, valor 10,00" value={busca} onChange={e => setBusca(e.target.value)} /></div></div>
           {cheques === null && <div className="text-xs text-gray-400 flex items-center gap-2 py-6 justify-center"><Loader2 size={14} className="animate-spin" /> carregando…</div>}
           {cheques && listaCheques.length === 0 && <div className="text-xs text-gray-500 py-6 text-center">Nenhum cheque com saldo nesta filial.</div>}
           {listaCheques.length > 0 && <div className="max-h-[420px] overflow-auto"><table className="w-full text-xs"><thead className="text-gray-500 uppercase text-[10px] tracking-wider sticky top-0 bg-ink-800"><tr><th></th><th className="text-left px-2 py-1">Nº</th><th className="text-left px-2 py-1">Data Pré</th><th className="text-left px-2 py-1">Emitente / cliente</th><th className="text-right px-2 py-1">{R ? 'Saldo rec.' : 'Saldo pag.'}</th><th className="px-2 py-1">Situação</th></tr></thead>

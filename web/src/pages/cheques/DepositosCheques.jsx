@@ -7,6 +7,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Loader2, X, CheckCircle2, AlertTriangle, Printer, Undo2, Search } from 'lucide-react';
 import { api } from '../../api/client';
 import { Badge, SITCR } from './Cheques.jsx';
+import { casaCheque } from './chequeBusca';
 
 const fmt   = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN  = v => Number(v || 0).toLocaleString('pt-BR');
@@ -48,7 +49,7 @@ export default function DepositosCheques() {
   const total = useMemo(() => r2(selecionados.reduce((a, c) => a + c.saldo_pag, 0)), [sel]);
   const preFuturo = selecionados.filter(c => c.dt_pre && c.dt_pre > data);
   const org = selecionados[0]?.org || Number(filtros?.filiais?.find(x => String(x.fil) === fil)?.org) || 20;
-  const lista = (cheques || []).filter(c => !busca || `${c.numero} ${c.emitente} ${c.agn_nome} ${c.seq}`.toUpperCase().includes(busca.toUpperCase()));
+  const lista = (cheques || []).filter(c => casaCheque(c, busca));
   const marcarTodos = (soDisponiveis) => { const n = {}; for (const c of lista) if (!soDisponiveis || c.situacao === 'DISPONIVEL') n[c.seq] = c; setSel(n); setSim(null); };
 
   async function rodar(simular) {
@@ -83,7 +84,7 @@ export default function DepositosCheques() {
         <div className="xl:col-span-2 card p-4 space-y-3">
           <div className="flex flex-wrap items-center gap-2"><h2 className="text-sm font-semibold text-gray-200">1. Cheques na carteira (com saldo a pagar)</h2>
             <div className="ml-auto flex items-center gap-2">
-              <div className="flex items-center gap-1 input w-56 py-1"><Search size={13} className="text-gray-500" /><input className="flex-1 bg-transparent outline-none text-xs" placeholder="filtrar" value={busca} onChange={e => setBusca(e.target.value)} /></div>
+              <div className="flex items-center gap-1 input w-56 py-1"><Search size={13} className="text-gray-500" /><input className="flex-1 bg-transparent outline-none text-xs" placeholder="nº, emitente, cliente (nome ou código), CNPJ, valor 10,00" value={busca} onChange={e => setBusca(e.target.value)} /></div>
               <button className="btn-ghost text-xs py-1" onClick={() => marcarTodos(true)}>Marcar os que já podem ir</button>
               <button className="btn-ghost text-xs py-1" onClick={() => setSel({})}>Limpar</button></div></div>
           {cheques === null && <div className="text-xs text-gray-400 flex items-center gap-2 py-6 justify-center"><Loader2 size={14} className="animate-spin" /> carregando…</div>}

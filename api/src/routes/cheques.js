@@ -115,7 +115,8 @@ export default async function chequesRoutes(app) {
       w.push(`(UPPER(V.EMITENTE) LIKE '%${q}%' OR UPPER(V.AGN_NOME) LIKE '%${q}%' OR UPPER(V.AGN_FANTASIA) LIKE '%${q}%'
                ${dinheiro && Number.isFinite(val) ? `OR V.VALOR = ${val}` : ''}
                ${dig && !dinheiro ? `OR LTRIM(V.NUMERO, '0') LIKE '%${dig.replace(/^0+/, '')}%' OR V.CONTA LIKE '%${dig}%' OR V.SEQ = ${Number(dig) || 0}` : ''}
-               ${soDig && dig.length <= 9 ? `OR V.AGN = ${Number(dig)} OR V.VALOR = ${Number(dig)}` : ''})`);
+               ${soDig && dig.length <= 9 ? `OR V.AGN = ${Number(dig)} OR V.VALOR = ${Number(dig)}` : ''}
+               ${!dinheiro && dig.length >= 5 ? `OR REGEXP_REPLACE(V.AGN_CGC, '[^0-9]', '') LIKE '%${dig}%' OR REGEXP_REPLACE(V.CPFCNPJ, '[^0-9]', '') LIKE '%${dig}%'` : ''})`);
     }
     const limite = Math.min(Math.max(num(p.limite) || 300, 50), 2000);
     const rows = await megaQuery(`

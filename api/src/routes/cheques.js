@@ -221,10 +221,18 @@ export default async function chequesRoutes(app) {
   // -------- F4 deposito em conta propria: contas ativas do Gestor, lotes, criar, desfazer (sql/54; CHQ_DEP_MODO 0 = so registro)
   app.get('/cheques/contas', guard, async (req, reply) => {
     if (!temModulo(req.user, MOD)) return nega(reply);
+    // [03/12/2026] opcao 2 do Alexandre: qualquer conta financeira do Mega, de qualquer organizacao ("cheques pro que depositam na oficial e
+    // oficial que depositam na pro"). Contas do Baixar e Conciliar (gestor = true) primeiro: so elas conciliam o extrato pelo Gestor.
+    // Fora delas: contas com movimento no ultimo ano (sem as paradas). A CCS_P_GFIN_CHQ_DEPOSITO valida em GLO_CONTASFIN (sql/57).
     const rows = await megaQuery(`
-      SELECT K.AGN_IN_CODIGO AGN, K.FIL_IN_CODIGO FIL, (SELECT SUBSTR(MAX(A.AGN_ST_NOME), 1, 60) FROM MEGA.GLO_AGENTES A WHERE A.AGN_TAB_IN_CODIGO = 53 AND A.AGN_PAD_IN_CODIGO = 1 AND A.AGN_IN_CODIGO = K.AGN_IN_CODIGO) NOME
-        FROM MEGA.CCS_TB_GFIN_BXC_CONTA K WHERE K.CTA_CH_ATIVA = 'S' ORDER BY K.FIL_IN_CODIGO, K.AGN_IN_CODIGO`);
-    return { itens: rows.map(r => ({ agn: num(r.AGN), fil: num(r.FIL), nome: r.NOME || '' })) };
+      SELECT C.AGN_IN_CODIGO AGN, NVL(K.FIL_IN_CODIGO, C.FIL_IN_CODIGO) FIL, SUBSTR(A.AGN_ST_NOME, 1, 60) NOME, CASE WHEN K.AGN_IN_CODIGO IS NOT NULL THEN 'S' ELSE 'N' END GESTOR
+        FROM MEGA.GLO_CONTASFIN C
+        JOIN MEGA.GLO_AGENTES A ON A.AGN_TAB_IN_CODIGO = C.AGN_TAB_IN_CODIGO AND A.AGN_PAD_IN_CODIGO = C.AGN_PAD_IN_CODIGO AND A.AGN_IN_CODIGO = C.AGN_IN_CODIGO
+        LEFT JOIN MEGA.CCS_TB_GFIN_BXC_CONTA K ON K.AGN_IN_CODIGO = C.AGN_IN_CODIGO AND K.CTA_CH_ATIVA = 'S'
+       WHERE C.AGN_TAB_IN_CODIGO = 53 AND C.AGN_PAD_IN_CODIGO = 1 AND C.AGN_TAU_ST_CODIGO = 'N'
+         AND (K.AGN_IN_CODIGO IS NOT NULL OR EXISTS (SELECT 1 FROM MEGA.FIN_MOVIMENTO M WHERE M.AGN_IN_CODIGO = C.AGN_IN_CODIGO AND M.AGN_TAU_ST_CODIGO = 'N' AND M.MOV_DT_DATAINC >= SYSDATE - 365))
+       ORDER BY CASE WHEN K.AGN_IN_CODIGO IS NOT NULL THEN 0 ELSE 1 END, NVL(K.FIL_IN_CODIGO, C.FIL_IN_CODIGO), C.AGN_IN_CODIGO`);
+    return { itens: rows.map(r => ({ agn: num(r.AGN), fil: r.FIL ? num(r.FIL) : null, nome: r.NOME || '', gestor: r.GESTOR === 'S' })) };
   });
 
   app.get('/cheques/lotes', guard, async (req, reply) => {

@@ -66,6 +66,10 @@ function AgenteBusca({ value, nome, onChange }) {
 
 const vazio = (fil) => ({ org: fil?.org || 20, fil: fil?.fil || 700, agn: null, agn_nome: '', cmc7: '', banco: '', agencia: '', conta: '', numero: '', dt_emissao: hojeIso(), dt_pre: '', valor: '', emitente: '', cpfcnpj: '', tipo: 'C', obs: '' });
 
+// [03/12/2026] rotulo do campo FORA do Formulario: definido dentro, cada letra recriava o componente, o input era montado de novo
+// e perdia o foco (Quality: "tenho que clicar de novo a cada numero" no Banco/Agencia/Conta do Novo cheque).
+const L = ({ k, children }) => <label className="text-xs text-gray-400 space-y-1 block"><span>{k}</span>{children}</label>;
+
 function Formulario({ inicial, filiais, travado, onFechar, onGravado }) {
   const [f, setF] = useState(inicial);
   const [sim, setSim] = useState(null);          // resultado da simulacao
@@ -84,7 +88,6 @@ function Formulario({ inicial, filiais, travado, onFechar, onGravado }) {
     } catch (e) { setErro(e.detalhe || e.message || 'Falha ao gravar.'); }
     setRodando(false);
   }
-  const L = ({ k, children }) => <label className="text-xs text-gray-400 space-y-1 block"><span>{k}</span>{children}</label>;
   return (
     <div className="fixed inset-0 z-30 bg-black/60 flex items-start justify-center overflow-auto p-4" onMouseDown={e => { if (e.target === e.currentTarget) onFechar(); }}>
       <div className="card w-full max-w-3xl p-6 space-y-4 mt-6">

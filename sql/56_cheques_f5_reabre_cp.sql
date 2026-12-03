@@ -193,7 +193,7 @@ BEGIN
                        AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = TT.MOV_SEQ_IN_CODIGO AND MOV_IN_NUMLANCTO = TT.MOV_IN_NUMLANCTO;
                     W_NREAB := W_NREAB + 1; W_VREAB := W_VREAB + BX.MOV_RE_VALOR;
                     W_TITS := SUBSTR(W_TITS || CASE WHEN W_TITS IS NOT NULL THEN ', ' END || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' org ' || TT.ORG_IN_CODIGO || ' (saldo ' || VAL(W_SALDO) || ')', 1, 2000);
-                    W_ZCR := SUBSTR(W_ZCR || CASE WHEN W_ZCR IS NOT NULL THEN ', ' END || 'CR ' || TT.MOV_IN_NUMLANCTO || ' - ' || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' (R$ ' || VAL(BX.MOV_RE_VALOR) || ')', 1, 1500);   -- [03/12/2026] numero do CR no aviso
+                    W_ZCR := SUBSTR(W_ZCR || CASE WHEN W_ZCR IS NOT NULL THEN ', ' END || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' (R$ ' || VAL(BX.MOV_RE_VALOR) || ')', 1, 1500);
                 EXCEPTION WHEN OTHERS THEN
                     IF SQLCODE = -20922 THEN
                         ROLLBACK TO SP_GFIN_CHQ_PARC;
@@ -213,7 +213,7 @@ BEGIN
                              AND NOT EXISTS (SELECT 1 FROM MEGA.CUS_FIN_CHEQUESCRE_OCO E WHERE E.CUS_IN_SEQUENCIA = X.CUS_IN_SEQUENCIA AND E.CUSO_ST_OCORRENCIA LIKE 'ESTORNO%' AND E.MOV_IN_NUMLANCTO_REF = X.MOV_IN_NUMLANCTO_REF)
                            ORDER BY X.CUSO_IN_CODIGO) LOOP
                     DECLARE
-                        BX MEGA.FIN_MOVIMENTO%ROWTYPE; TT MEGA.FIN_MOVIMENTO%ROWTYPE; W_LISTA_MOV VARCHAR2(400); W_ACM NUMBER;
+                        BX MEGA.FIN_MOVIMENTO%ROWTYPE; TT MEGA.FIN_MOVIMENTO%ROWTYPE; W_LISTA_MOV VARCHAR2(400); W_ACM NUMBER; W_AP NUMBER;
                     BEGIN
                         BEGIN
                             SELECT F.ACAOM_IN_SEQUENCIA INTO W_ACM FROM MEGA.FIN_MOVIMENTO F
@@ -305,7 +305,10 @@ BEGIN
                            AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = TT.MOV_SEQ_IN_CODIGO AND MOV_IN_NUMLANCTO = TT.MOV_IN_NUMLANCTO;
                         W_NREABP := W_NREABP + 1; W_VREABP := W_VREABP + BX.MOV_RE_VALOR;
                         W_TITSP := SUBSTR(W_TITSP || CASE WHEN W_TITSP IS NOT NULL THEN ', ' END || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' org ' || TT.ORG_IN_CODIGO || ' (saldo ' || VAL(W_SALDO) || ')', 1, 2000);
-                        W_ZCP := SUBSTR(W_ZCP || CASE WHEN W_ZCP IS NOT NULL THEN ', ' END || 'AP ' || TT.MOV_IN_NUMLANCTO || ' - ' || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' (R$ ' || VAL(BX.MOV_RE_VALOR) || ')', 1, 1500);   -- [03/12/2026] numero da AP no aviso
+                        /* [03/12/2026] numero da AP como a tela do Mega mostra (FIN_CONTASPAGAR.CPA_IN_AP; ex.: 1906240554), nao o lancamento interno */
+                        SELECT MAX(P.CPA_IN_AP) INTO W_AP FROM MEGA.FIN_CONTASPAGAR P WHERE P.ORG_IN_CODIGO = TT.ORG_IN_CODIGO AND P.MOV_TAB_IN_CODIGO = C_MOV_TAB
+                           AND P.MOV_SEQ_IN_CODIGO = TT.MOV_SEQ_IN_CODIGO AND P.MOV_IN_NUMLANCTO = TT.MOV_IN_NUMLANCTO;
+                        W_ZCP := SUBSTR(W_ZCP || CASE WHEN W_ZCP IS NOT NULL THEN ', ' END || 'AP ' || NVL(TO_CHAR(W_AP), '?') || ' - ' || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' (R$ ' || VAL(BX.MOV_RE_VALOR) || ')', 1, 1500);
                     END;
                 END LOOP;
                 W_NPAG := 0;

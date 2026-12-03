@@ -278,11 +278,11 @@ export default async function chequesRoutes(app) {
   // -------- F5 devolucao: registrar (N), reapresentar (R) ou reabrir o contas a receber (A) - CCS_P_GFIN_CHQ_DEVOLUCAO (sql/55)
   app.post('/cheques/devolucao', { ...guard, schema: { body: { type: 'object', required: ['seq', 'alinea', 'acao'], properties: {
       seq: { type: 'integer', minimum: 1 }, data: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, alinea: { type: 'string', minLength: 1, maxLength: 5 },
-      acao: { type: 'string', enum: ['N', 'R', 'A'] }, nova_pre: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, obs: { type: 'string', maxLength: 400 }, simular: { type: 'boolean' } } } } },
+      acao: { type: 'string', enum: ['N', 'R', 'A'] }, nova_pre: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, obs: { type: 'string', maxLength: 400 }, simular: { type: 'boolean' }, reabre_pag: { type: 'boolean' } } } } },
     async (req, reply) => {
       if (!temModulo(req.user, MOD)) return nega(reply);
       const b = req.body; const c = ctxDe(req); const tok = token();
-      await megaExec(`BEGIN MEGA.CCS_P_GFIN_CHQ_DEVOLUCAO('${tok}', ${num(b.seq)}, ${b.data ? dt(b.data) : 'TRUNC(SYSDATE)'}, '${ascii(b.alinea, 5)}', '${b.acao}', ${b.nova_pre ? dt(b.nova_pre) : 'NULL'}, ${str(b.obs, 400)}, ${c.usu}, '${c.login}', '${b.simular ? 'S' : 'N'}'); END;`);
+      await megaExec(`BEGIN MEGA.CCS_P_GFIN_CHQ_DEVOLUCAO('${tok}', ${num(b.seq)}, ${b.data ? dt(b.data) : 'TRUNC(SYSDATE)'}, '${ascii(b.alinea, 5)}', '${b.acao}', ${b.nova_pre ? dt(b.nova_pre) : 'NULL'}, ${str(b.obs, 400)}, ${c.usu}, '${c.login}', '${b.simular ? 'S' : 'N'}', '${b.reabre_pag ? 'S' : 'N'}'); END;`);   // [03/12/2026] P_REABRE_PAG (sql/56)
       return resultado(tok);
     });
 

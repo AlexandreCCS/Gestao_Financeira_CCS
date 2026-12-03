@@ -21,7 +21,7 @@ export const ALINEAS = [
   ['37', 'Registro inconsistente'], ['43', 'Sem CPF/CNPJ válido'], ['44', 'Cheque prescrito'], ['48', 'Valor acima de R$ 100 sem beneficiário'], ['49', 'Remessa nula'], ['??', 'Outro motivo'],
 ];
 const NAO_REAPRESENTA = ['12', '13', '14', '25', '28'];
-const ACAO = { N: ['Registrada · aguardando decisão', 'text-amber-300'], R: ['Reapresentado', 'text-orange-300'], A: ['Título reaberto', 'text-rose-300'] };
+const ACAO = { N: ['Registrada · aguardando decisão', 'text-amber-300'], R: ['Reapresentado', 'text-orange-300'], A: ['Títulos reabertos', 'text-rose-300'] };
 
 function BuscaCheque({ onEscolher }) {
   const [q, setQ] = useState(''); const [itens, setItens] = useState(null); const [busy, setBusy] = useState(false); const t = useRef(null);
@@ -39,6 +39,7 @@ function BuscaCheque({ onEscolher }) {
 export default function DevolucoesCheques() {
   const [chq, setChq] = useState(null); const [det, setDet] = useState(null);
   const [f, setF] = useState({ data: hojeIso(), alinea: '11', acao: 'N', nova_pre: '', obs: '' });
+  const [reabrePag, setReabrePag] = useState(true);   // [03/12/2026] na acao A, reabrir tambem a duplicata do fornecedor (repasse)
   const [sim, setSim] = useState(null); const [res, setRes] = useState(null); const [rodando, setRodando] = useState(false); const [erro, setErro] = useState('');
   const [lista, setLista] = useState(null);
   const carregarLista = () => { setLista(null); api.chqDevolucoes(90).then(r => setLista(r.itens || [])).catch(() => setLista([])); };
@@ -51,7 +52,7 @@ export default function DevolucoesCheques() {
   async function rodar(simular) {
     setRodando(true); setErro('');
     try {
-      const r = await api.chqDevolucao({ seq: chq.seq, data: f.data, alinea: f.alinea, acao: f.acao, nova_pre: f.acao === 'R' ? f.nova_pre : undefined, obs: f.obs, simular });
+      const r = await api.chqDevolucao({ seq: chq.seq, data: f.data, alinea: f.alinea, acao: f.acao, nova_pre: f.acao === 'R' ? f.nova_pre : undefined, obs: f.obs, reabre_pag: f.acao === 'A' && repasses.length > 0 && reabrePag, simular });
       if (simular) { setSim(r); setRodando(false); return r; }
       else if (r.status === 'B') { setRes(r); setSim(null); setChq(null); setF({ data: hojeIso(), alinea: '11', acao: 'N', nova_pre: '', obs: '' }); }
       else setErro(r.mensagem || 'Recusado.');
@@ -81,7 +82,7 @@ export default function DevolucoesCheques() {
             {det && <div className="text-xs text-gray-400">seq {det.cheque.seq} · cliente {det.cheque.agn} {det.cheque.agn_nome} · Data Pré {fmtBr(det.cheque.dt_pre)} · apresentações {det.cheque.apresent} · status Mega {det.cheque.status}{det.cheque.status_txt ? ` · ${det.cheque.status_txt}` : ''}{det.cheque.lote ? ` · lote de depósito ${det.cheque.lote}` : ''}</div>}
             {det && <div className="text-xs space-y-0.5">
               <div className={baixasAtivas.length ? 'text-rose-200' : 'text-gray-500'}>{baixasAtivas.length} baixa(s) do contas a receber ativa(s){baixasAtivas.length ? ': ' + baixasAtivas.map(o => o.texto.replace(/^BAIXA AGRUPADA DE CHEQUES CONTRA CONTA A RECEBER\s*/, '') + ` (${fmt(o.valor)})`).join('; ') : ''}</div>
-              {repasses.length > 0 && <div className="text-amber-300">{repasses.length} repasse(s) a fornecedor: {repasses.map(o => o.texto.replace(/^BAIXA AGRUPADA DE CHEQUES CONTRA CONTA A PAGAR\s*/, '')).join('; ')} — não é estornado aqui (pelo Mega).</div>}
+              {repasses.length > 0 && <div className="text-amber-300">{repasses.length} repasse(s) a fornecedor: {repasses.map(o => o.texto.replace(/^BAIXA AGRUPADA DE CHEQUES CONTRA CONTA A PAGAR\s*/, '')).join('; ')} — {f.acao === 'A' && reabrePag ? 'será estornado e a duplicata do fornecedor reaberta' : 'marque "Reabrir também o contas a pagar" para estornar aqui'}.</div>}
             </div>}
             {!det && <div className="text-xs text-gray-500 flex items-center gap-2"><Loader2 size={12} className="animate-spin" /> carregando histórico…</div>}
           </div>}
@@ -93,12 +94,13 @@ export default function DevolucoesCheques() {
             <label className="text-xs text-gray-400 space-y-1 block"><span>Alínea (motivo)</span><select className="input" value={f.alinea} onChange={e => { set('alinea', e.target.value); if (NAO_REAPRESENTA.includes(e.target.value) && f.acao === 'R') set('acao', 'N'); }}>{ALINEAS.map(([k, l]) => <option key={k} value={k}>{k} · {l}</option>)}</select></label>
           </div>
           <div className="space-y-1 text-sm">
-            {[['N', 'Só registrar', 'cheque fica devolvido (D) no Mega; decide depois'], ['R', 'Reapresentar', 'nova Data Pré, apresentações + 1, cheque volta para a carteira'], ['A', 'Reabrir o contas a receber', 'estorna a baixa que o cheque fez e reabre o título, com a observação de cheque devolvido']].map(([k, l, d]) => (
+            {[['N', 'Só registrar', 'cheque fica devolvido (D) no Mega; decide depois'], ['R', 'Reapresentar', 'nova Data Pré, apresentações + 1, cheque volta para a carteira'], ['A', 'Reabrir os títulos', 'estorna a baixa do contas a receber (e, se marcar, o repasse ao fornecedor) e reabre os títulos com a observação de cheque devolvido; avisa no WhatsApp']].map(([k, l, d]) => (
               <label key={k} className={`flex items-start gap-2 rounded-lg px-3 py-2 cursor-pointer ${f.acao === k ? 'bg-prim-600/20 border border-prim-600/40' : 'bg-ink-900 border border-ink-700'} ${k === 'R' && !podeReapresentar ? 'opacity-50' : ''}`}>
                 <input type="radio" className="mt-1" name="acao" disabled={k === 'R' && !podeReapresentar} checked={f.acao === k} onChange={() => set('acao', k)} /><span><span className="text-gray-100">{l}</span><div className="text-xs text-gray-500">{d}{k === 'R' && !podeReapresentar ? ' — alínea não permite reapresentar' : ''}</div></span></label>))}
           </div>
           {f.acao === 'R' && <label className="text-xs text-gray-400 space-y-1 block"><span>Nova Data Pré (bom para)</span><input type="date" className="input" value={f.nova_pre} min={f.data} onChange={e => set('nova_pre', e.target.value)} /></label>}
-          {f.acao === 'A' && det && baixasAtivas.length === 0 && <div className="text-xs text-amber-300 flex items-center gap-1"><AlertTriangle size={12} /> este cheque não tem baixa do contas a receber ativa para reabrir.</div>}
+          {f.acao === 'A' && repasses.length > 0 && <label className="flex items-center gap-2 text-xs text-gray-200 cursor-pointer rounded-lg px-3 py-2 bg-ink-900 border border-ink-700"><input type="checkbox" className="accent-prim-500" checked={reabrePag} onChange={e => { setReabrePag(e.target.checked); setSim(null); }} /> Reabrir também o contas a pagar ({repasses.length} repasse(s) ao fornecedor: estorna a baixa e reabre a duplicata)</label>}
+          {f.acao === 'A' && det && baixasAtivas.length === 0 && !(repasses.length > 0 && reabrePag) && <div className="text-xs text-amber-300 flex items-center gap-1"><AlertTriangle size={12} /> este cheque não tem baixa do contas a receber ativa para reabrir.</div>}
           <label className="text-xs text-gray-400 space-y-1 block"><span>Observação</span><input className="input" maxLength={400} value={f.obs} onChange={e => set('obs', e.target.value)} /></label>
           {sim && <div className={`text-sm rounded-lg p-3 flex items-start gap-2 ${sim.status === 'S' ? 'bg-emerald-900/30 text-emerald-200' : 'bg-rose-900/40 text-rose-200'}`}>{sim.status === 'S' ? <CheckCircle2 size={16} className="mt-0.5" /> : <AlertTriangle size={16} className="mt-0.5" />}<span>{sim.mensagem}</span></div>}
           <div className="flex gap-2 justify-end">

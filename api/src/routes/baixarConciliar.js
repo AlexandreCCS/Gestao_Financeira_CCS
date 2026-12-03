@@ -874,6 +874,22 @@ export async function motor(agn, filtro = {}) {
 
   await anexarPedidos(itens.flatMap(i => [...(i.titulos || []), ...(i.candidatos || [])]));
 
+  // [03/12/2026] CONTA DE LOJA - TROCAR a sugestao: "PIX TRANSF JOSE BA04/11" 259,00 veio somado com 2 lancamentos do JOELSON (4b) que nao eram dele.
+  // Item de conciliar de ENTRADA (1 linha) ganha loja: true e a tela monta a lista a partir de movs_loja (uma vez so na resposta, nao por item):
+  // lancamentos de saida pendentes na janela que ninguem pegou + os que o proprio item pegou (dono). A tela filtra por item (dono e data).
+  let movsLoja = null;
+  if (conta.loja) {
+    const dono = new Map();
+    for (const it of itens) {
+      if (it.situacao !== 'conciliar' || it.movs_pool || it.depdin || (it.linhas || []).length !== 1 || it.linhas[0].natureza !== 'C') continue;
+      it.loja = true; it.trocavel = true;
+      for (const m of it.movs || []) dono.set(m.lancto, it.id);
+    }
+    const de = addDias(ini, -P.janela), ate = addDias(fim, P.janela);
+    movsLoja = movs.filter(m => m.nat === 'D' && m.data >= de && m.data <= ate && (!m.usado || dono.has(m.lancto)))
+      .map(m => ({ seq: m.seq, lancto: m.lancto, data: m.data, vl: m.vl, tpd: m.tpd, doc: m.doc, hist: m.hist, contraparte: m.contraparte, dono: dono.get(m.lancto) || null }));
+  }
+
   let lista = itens;
   if (filtro.busca) {
     const q = String(filtro.busca).toUpperCase();
@@ -885,7 +901,7 @@ export async function motor(agn, filtro = {}) {
     valor_prontos: soma(g('pronto')), valor_decidir: soma(g('decidir')), valor_total: soma(lista.filter(i => i.situacao !== 'informativo')), selecionados: lista.filter(i => i.selecionado).length };
   const ordemSit = { pronto: 0, real: 1, conciliar: 2, lote: 3, decidir: 4, informativo: 5 };
   lista.sort((a, b) => (ordemSit[a.situacao] - ordemSit[b.situacao]) || (b.valor_banco - a.valor_banco));
-  return { conta, periodo: { ini, fim }, params: { tolerancia: P.tolerancia, janela: P.janela, max_titulos: P.maxTitulos, teto_robo: P.tetoRobo, robo_ativo: P.roboAtivo, exige_comprov: P.exigeComprov, comprov_acima: P.comprovAcima }, resumo, itens: lista };
+  return { conta, periodo: { ini, fim }, params: { tolerancia: P.tolerancia, janela: P.janela, max_titulos: P.maxTitulos, teto_robo: P.tetoRobo, robo_ativo: P.roboAtivo, exige_comprov: P.exigeComprov, comprov_acima: P.comprovAcima }, resumo, itens: lista, ...(movsLoja ? { movs_loja: movsLoja } : {}) };
 }
 
 // ---------------------------------------------------------------------------------------------------- execucao (procedures)

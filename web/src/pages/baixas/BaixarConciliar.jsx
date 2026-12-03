@@ -126,6 +126,7 @@ export default function BaixarConciliar() {
   const [escolha, setEscolha] = useState({});       // id -> Set(lancto) na seção Decidir
   const [somaLin, setSomaLin] = useState({});       // [02/12/2026] conta de loja: id -> Set(cba) de OUTRAS linhas do banco somadas a esta
   const [filtroLin, setFiltroLin] = useState({});   // [02/12/2026] filtro da lista "somar com outra linha do banco"
+  const [trocar, setTrocar] = useState(new Set());  // [03/12/2026] conta de loja: itens de Conciliar em que a usuaria troca os lancamentos sugeridos
   const [periodo, setPeriodo] = useState({});       // [03/12/2026] conta de loja: id -> { de, ate } das duas listas (padrao: o dia da linha do banco)
   const [manual, setManual]   = useState({});       // [28/10/2026] id -> títulos escolhidos no painel de busca (o item vira "pronto")
   const [lanc, setLanc]       = useState({});       // [28/10/2026] id -> { tipo: ADCLI|ADFOR|TRANSF, agn, nome, classe, ccusto, cba2, conta_nome } (flag marcada)
@@ -248,12 +249,16 @@ export default function BaixarConciliar() {
   const conciliarEscolhidos = (item, movs, extras = []) => { const ls = [...(item.linhas || []), ...extras], tot = r2(ls.reduce((s, l) => s + Number(l.valor || 0), 0));
     pedirConfirmacao([{ ref: item.id, conta, movs: movs.map(m => ({ seq: m.seq, lancto: m.lancto })), cbas: ls.map(l => l.cba) }], api.bxcConciliar, 'Conciliar no Mega?', `${fmtN(movs.length)} lançamento(s) do Mega × ${fmtN(ls.length)} linha(s) do extrato · ${fmt(tot)}. Não baixa nada: só concilia.`); };
   // [02/12/2026] linhas do banco de OUTROS itens que podem somar com esta: mesma natureza, ate 5 dias (a procedure confere a janela de novo)
+  const difDias = (a, b) => Math.round((new Date(`${String(a).slice(0, 10)}T12:00:00Z`) - new Date(`${String(b).slice(0, 10)}T12:00:00Z`)) / 864e5);
   // [03/12/2026] pedido da Quality: as listas do cartao de loja mostram so o DIA da linha do banco; "de - ate" amplia, ate a janela de 5 dias
   // (o motor so traz lancamentos a +-5 dias e a CCS_P_GFIN_BXC_CONC recusa lote com datas a mais de BXC_JANELA_DIAS de distancia)
   const JAN_LOJA = 5;
+  // [03/12/2026] lista do cartao de loja: a do proprio item (Decidir) ou, no Conciliar com "Trocar", a movs_loja da resposta (sem os de outro item)
+  const poolDe = item => item.movs_pool || (dados?.movs_loja || []).filter(m => (!m.dono || m.dono === item.id) && Math.abs(difDias(m.data, item.data)) <= JAN_LOJA)
+    .sort((a, b) => Math.abs(difDias(a.data, item.data)) - Math.abs(difDias(b.data, item.data)) || b.vl - a.vl);
+  const modoLoja = item => item.loja && !item.depdin && (item.situacao === 'decidir' || trocar.has(item.id));
   const perDe = item => { const d = String(item.data).slice(0, 10); return periodo[item.id] || { de: d, ate: d }; };
   const noPer = (data, p) => { const d = String(data).slice(0, 10); return d >= p.de && d <= p.ate; };
-  const difDias = (a, b) => Math.round((new Date(`${String(a).slice(0, 10)}T12:00:00Z`) - new Date(`${String(b).slice(0, 10)}T12:00:00Z`)) / 864e5);
   const linhasOutras = item => { const nat = item.linhas?.[0]?.natureza, proprias = new Set((item.linhas || []).map(l => l.cba)), vistas = new Set();
     return (dados?.itens || []).filter(o => o.id !== item.id && !o.depdin && !o.chdev && res[o.id]?.status !== 'B').flatMap(o => o.linhas || [])
       .filter(l => { if (proprias.has(l.cba) || vistas.has(l.cba)) return false; vistas.add(l.cba); return l.natureza === nat && Math.abs(difDias(l.data, item.data)) <= 5; })
@@ -266,7 +271,7 @@ export default function BaixarConciliar() {
   // [30/11/2026] CONCILIAR MARCADOS (Alexandre: "acertar todos de uma vez"): os itens da secao Conciliar que o motor ja marcou (nivel 1/2, com
   // lancamento escolhido) e que a usuaria nao tirou do lote. Mesma /bxc/conciliar de cada item: simula todos, mostra as recusas, grava os validos.
   // Nao baixa nada. Nivel 3 (candidatos, sem lancamento escolhido) e a soma do mesmo dia sem fornecedor comum (desmarcada) ficam de fora.
-  const noLote = i => i.selecionado && (i.movs || []).length > 0 && res[i.id]?.status !== 'B';
+  const noLote = i => i.selecionado && (i.movs || []).length > 0 && res[i.id]?.status !== 'B' && !trocar.has(i.id);
   const loteConc = [...lotes, ...conciliar].filter(i => noLote(i) && !foraLote.has(i.id));
   const somaLoteConc = r2(loteConc.reduce((s, i) => s + Number(i.valor_banco || 0), 0));
   const conciliarMarcados = () => pedirConfirmacao(loteConc.map(i => ({ ref: i.id, conta, movs: i.movs.map(m => ({ seq: m.seq, lancto: m.lancto })), cbas: (i.linhas || []).map(l => l.cba) })),
@@ -457,12 +462,15 @@ export default function BaixarConciliar() {
                 ))}
                 {(item.titulos || []).some(t => t.calc) && <div className="text-[11px] text-gray-500">calculado pela regra do título: {item.titulos.map(t => `juros ${fmt(t.calc?.juros)} · multa ${fmt(t.calc?.multa)} · desconto ${fmt(t.calc?.desconto)}`).join(' | ')}</div>}
               </>}
-              {(item.movs || []).length > 0 && <>
+              {!feito && item.trocavel && <div className="flex justify-end">{trocar.has(item.id)
+                ? <button className="btn-ghost text-xs py-1" disabled={rodando} onClick={() => { setTrocar(t => toggle(t, item.id)); setEscolha(e => { const n = { ...e }; delete n[item.id]; return n; }); }}><Undo2 size={12} /> Voltar à sugestão</button>
+                : <button className="btn-ghost text-xs py-1" disabled={rodando} onClick={() => { setTrocar(t => toggle(t, item.id)); setEscolha(e => { const n = { ...e }; delete n[item.id]; return n; }); }}><PencilLine size={12} /> Trocar lançamentos</button>}</div>}
+              {(item.movs || []).length > 0 && !trocar.has(item.id) && <>
                 <div className="text-[11px] uppercase tracking-wider text-gray-500">Lançamentos no Mega</div>
                 <div className="text-xs text-gray-400 space-y-0.5">{item.movs.map(m => <div key={m.lancto} className="flex gap-3"><span className="font-mono text-gray-500 w-20">{fmtBr(m.data)}</span><span className="flex-1 truncate text-gray-300">{m.hist || m.tpd} {m.doc ? `· ${m.doc}` : ''}</span><span className="font-mono">{fmt(m.vl ?? m.valor)}</span></div>)}</div>
               </>}
               {/* [27/11/2026] nivel 3: o motor so sugere (candidatos_mov); aqui a pessoa escolhe com qual lancamento do Mega concilia */}
-              {!feito && !(item.movs || []).length && (item.candidatos_mov || []).length > 0 && <>
+              {!feito && !trocar.has(item.id) && !(item.movs || []).length && (item.candidatos_mov || []).length > 0 && <>
                 <div className="text-[11px] uppercase tracking-wider text-gray-500">Possíveis lançamentos no Mega: escolha com qual conciliar</div>
                 <div className="space-y-1">{item.candidatos_mov.map(m => (
                   <div key={m.lancto} className="flex items-center gap-2 text-xs">
@@ -486,7 +494,7 @@ export default function BaixarConciliar() {
                   {!item.depdin.conta && <div className="text-xs text-amber-300">Conta do dinheiro desta loja não configurada (Configuração › contas).</div>}
                 </div>
               )}
-              {item.situacao === 'decidir' && item.loja && !item.depdin && (
+              {modoLoja(item) && (
                 <div className="space-y-1">
                   <div className="text-[11px] uppercase tracking-wider text-gray-500">Conciliar com lançamentos do Mega (conta de loja: os títulos já foram baixados)</div>
                   {(() => { const p = perDe(item), d0 = String(item.data).slice(0, 10), mn = somaDias(d0, -JAN_LOJA), mx = somaDias(d0, JAN_LOJA);
@@ -499,13 +507,13 @@ export default function BaixarConciliar() {
                       {(p.de !== d0 || p.ate !== d0) && <button className="text-prim-300 hover:text-white" onClick={() => setPeriodo(x => { const n = { ...x }; delete n[item.id]; return n; })}>só o dia {fmtBr(d0)}</button>}
                       <span className="text-gray-600">(até {JAN_LOJA} dias da data do banco)</span>
                     </div>; })()}
-                  {(item.movs_pool || []).length === 0 && <div className="text-xs text-gray-500">Nenhum lançamento pendente na conta perto desta data. Lance pelo Mega ou use as opções de lançamento acima.</div>}
-                  {(item.movs_pool || []).length > 0 && <input className="input w-full py-1 text-xs" placeholder={`Filtrar ${fmtN(item.movs_pool.filter(m => noPer(m.data, perDe(item))).length)} lançamento(s) do período: cliente, documento, tipo ou valor (ex.: 996,00) e Enter`} defaultValue={filtroPool[item.id] || ''}
+                  {(poolDe(item) || []).length === 0 && <div className="text-xs text-gray-500">Nenhum lançamento pendente na conta perto desta data. Lance pelo Mega ou use as opções de lançamento acima.</div>}
+                  {(poolDe(item) || []).length > 0 && <input className="input w-full py-1 text-xs" placeholder={`Filtrar ${fmtN(poolDe(item).filter(m => noPer(m.data, perDe(item))).length)} lançamento(s) do período: cliente, documento, tipo ou valor (ex.: 996,00) e Enter`} defaultValue={filtroPool[item.id] || ''}
                     onKeyDown={e => { if (e.key === 'Enter') { const v = e.currentTarget.value; setFiltroPool(f => ({ ...f, [item.id]: v })); } }} onBlur={e => { const v = e.currentTarget.value; if (v !== (filtroPool[item.id] || '')) setFiltroPool(f => ({ ...f, [item.id]: v })); }} />}
                   <div className="max-h-72 overflow-y-auto pr-1 space-y-0.5">
                   {(() => { const sel = escolha[item.id] || new Set(); const fq = String(filtroPool[item.id] || '').trim().toUpperCase(); const fv = fq.replace(/\./g, '').replace(',', '.');
                     const per = perDe(item);
-                    const lista = (item.movs_pool || []).filter(m => sel.has(m.lancto) || (noPer(m.data, per) && (!fq || `${m.contraparte} ${m.hist} ${m.doc} ${m.tpd}`.toUpperCase().includes(fq) || (Number.isFinite(Number(fv)) && fv !== '' && String(Number(m.vl).toFixed(2)).startsWith(String(Number(fv)))))));
+                    const lista = (poolDe(item) || []).filter(m => sel.has(m.lancto) || (noPer(m.data, per) && (!fq || `${m.contraparte} ${m.hist} ${m.doc} ${m.tpd}`.toUpperCase().includes(fq) || (Number.isFinite(Number(fv)) && fv !== '' && String(Number(m.vl).toFixed(2)).startsWith(String(Number(fv)))))));
                     return <>{lista.slice(0, 120).map(m => {
                     return <label key={m.lancto} className="flex items-center gap-2 text-xs cursor-pointer">
                       <input type="checkbox" className="accent-prim-500" checked={sel.has(m.lancto)} onChange={() => setEscolha(e => ({ ...e, [item.id]: toggle(sel, m.lancto) }))} />
@@ -534,7 +542,7 @@ export default function BaixarConciliar() {
                         {lista.length > 60 && <div className="text-[11px] text-gray-500">mostrando 60 de {fmtN(lista.length)}: use o filtro</div>}
                       </div>
                     </div>; })()}
-                  {(() => { const sel = escolha[item.id] || new Set(); const esc = (item.movs_pool || []).filter(m => sel.has(m.lancto)); const soma = r2(esc.reduce((s, m) => s + Number(m.vl || 0), 0));
+                  {(() => { const sel = escolha[item.id] || new Set(); const esc = (poolDe(item) || []).filter(m => sel.has(m.lancto)); const soma = r2(esc.reduce((s, m) => s + Number(m.vl || 0), 0));
                     const selL = somaLin[item.id] || new Set(), extras = linhasOutras(item).filter(l => selL.has(l.cba));
                     const alvo = r2(Number(item.valor_banco) + extras.reduce((s, l) => s + Number(l.valor || 0), 0)), dif = r2(alvo - soma);
                     return (sel.size > 0 || extras.length > 0) && <div className="flex flex-wrap items-center gap-3 pt-1">
@@ -656,7 +664,7 @@ export default function BaixarConciliar() {
           <button className="btn-prim text-sm px-4 py-2 rounded-xl disabled:opacity-40" disabled={!loteConc.length || rodando} onClick={conciliarMarcados}><Link2 size={15} /> Conciliar marcados {loteConc.length ? `${fmtN(loteConc.length)} · ${fmt(somaLoteConc)}` : ''}</button>
           <span className="text-xs text-gray-500">só os que já vêm marcados (lançamento escolhido); desmarque no item o que não quiser. Os de confiança baixa ficam de fora.</span>
         </div>}
-        {[...lotes, ...conciliar].map(i => <Card key={i.id} item={i} acao={<>{noLote(i) && <label className="inline-flex items-center gap-1 text-xs text-gray-400 mr-2 cursor-pointer" title="Incluir no Conciliar marcados"><input type="checkbox" className="accent-prim-500 w-4 h-4" checked={!foraLote.has(i.id)} disabled={rodando} onChange={() => setForaLote(f => toggle(f, i.id))} /> no lote</label>}<button className="btn-prim text-xs py-1.5" disabled={rodando || res[i.id]?.status === 'B' || !((i.movs || []).length || (i.candidatos_mov || []).length)} onClick={() => (i.movs || []).length ? conciliarItem(i) : i.candidatos_mov.length === 1 ? conciliarItem({ ...i, movs: [i.candidatos_mov[0]] }) : setAbertos(a => a.has?.(i.id) ? a : toggle(a, i.id))}><Link2 size={13} /> Conciliar</button></>} />)}</Secao>}
+        {[...lotes, ...conciliar].map(i => <Card key={i.id} item={i} acao={trocar.has(i.id) ? <span className="text-xs text-amber-300">trocando: abra e marque</span> : <>{noLote(i) && <label className="inline-flex items-center gap-1 text-xs text-gray-400 mr-2 cursor-pointer" title="Incluir no Conciliar marcados"><input type="checkbox" className="accent-prim-500 w-4 h-4" checked={!foraLote.has(i.id)} disabled={rodando} onChange={() => setForaLote(f => toggle(f, i.id))} /> no lote</label>}<button className="btn-prim text-xs py-1.5" disabled={rodando || res[i.id]?.status === 'B' || !((i.movs || []).length || (i.candidatos_mov || []).length)} onClick={() => (i.movs || []).length ? conciliarItem(i) : i.candidatos_mov.length === 1 ? conciliarItem({ ...i, movs: [i.candidatos_mov[0]] }) : setAbertos(a => a.has?.(i.id) ? a : toggle(a, i.id))}><Link2 size={13} /> Conciliar</button></>} />)}</Secao>}
       {infos.length > 0 && <Secao titulo="Informativos" qt={infos.length} icone={Info} aberta={secoes.info} onToggle={() => setSecoes(s => ({ ...s, info: !s.info }))} nota="aplicação automática e rendimentos: não são títulos">
         {infos.map(i => <Card key={i.id} item={i} />)}</Secao>}
 

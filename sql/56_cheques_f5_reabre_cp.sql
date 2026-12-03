@@ -193,7 +193,7 @@ BEGIN
                        AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = TT.MOV_SEQ_IN_CODIGO AND MOV_IN_NUMLANCTO = TT.MOV_IN_NUMLANCTO;
                     W_NREAB := W_NREAB + 1; W_VREAB := W_VREAB + BX.MOV_RE_VALOR;
                     W_TITS := SUBSTR(W_TITS || CASE WHEN W_TITS IS NOT NULL THEN ', ' END || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' org ' || TT.ORG_IN_CODIGO || ' (saldo ' || VAL(W_SALDO) || ')', 1, 2000);
-                    W_ZCR := SUBSTR(W_ZCR || CASE WHEN W_ZCR IS NOT NULL THEN ', ' END || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' (R$ ' || VAL(BX.MOV_RE_VALOR) || ')', 1, 1500);
+                    W_ZCR := SUBSTR(W_ZCR || CASE WHEN W_ZCR IS NOT NULL THEN ', ' END || 'CR ' || TT.MOV_IN_NUMLANCTO || ' - ' || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' (R$ ' || VAL(BX.MOV_RE_VALOR) || ')', 1, 1500);   -- [03/12/2026] numero do CR no aviso
                 EXCEPTION WHEN OTHERS THEN
                     IF SQLCODE = -20922 THEN
                         ROLLBACK TO SP_GFIN_CHQ_PARC;
@@ -305,7 +305,7 @@ BEGIN
                            AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = TT.MOV_SEQ_IN_CODIGO AND MOV_IN_NUMLANCTO = TT.MOV_IN_NUMLANCTO;
                         W_NREABP := W_NREABP + 1; W_VREABP := W_VREABP + BX.MOV_RE_VALOR;
                         W_TITSP := SUBSTR(W_TITSP || CASE WHEN W_TITSP IS NOT NULL THEN ', ' END || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' org ' || TT.ORG_IN_CODIGO || ' (saldo ' || VAL(W_SALDO) || ')', 1, 2000);
-                        W_ZCP := SUBSTR(W_ZCP || CASE WHEN W_ZCP IS NOT NULL THEN ', ' END || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' (R$ ' || VAL(BX.MOV_RE_VALOR) || ')', 1, 1500);
+                        W_ZCP := SUBSTR(W_ZCP || CASE WHEN W_ZCP IS NOT NULL THEN ', ' END || 'AP ' || TT.MOV_IN_NUMLANCTO || ' - ' || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' (R$ ' || VAL(BX.MOV_RE_VALOR) || ')', 1, 1500);   -- [03/12/2026] numero da AP no aviso
                     END;
                 END LOOP;
                 W_NPAG := 0;

@@ -148,7 +148,8 @@ export default function BaixarConciliar() {
   const [manual, setManual]   = useState({});       // [28/10/2026] id -> títulos escolhidos no painel de busca (o item vira "pronto")
   const [difCli, setDifCli]   = useState({});       // [04/12/2026] id -> { id, nome } cliente do adiantamento da diferenca (sql/60)
   const [difAdto, setDifAdto] = useState({});
-  const [difDesc, setDifDesc] = useState({});       // [04/12/2026] id -> valor: titulos da busca com a falta do banco como desconto 608 (sql/61)       // [04/12/2026] id -> valor: titulos da busca com a sobra do banco como adiantamento (nao juros)
+  const [difDesc, setDifDesc] = useState({});
+  const [restoFora, setRestoFora] = useState({});   // [04/12/2026] id -> Set(lancto) restos que a usuaria desmarcou (sql/62)       // [04/12/2026] id -> valor: titulos da busca com a falta do banco como desconto 608 (sql/61)       // [04/12/2026] id -> valor: titulos da busca com a sobra do banco como adiantamento (nao juros)
   const [lanc, setLanc]       = useState({});       // [28/10/2026] id -> { tipo: ADCLI|ADFOR|TRANSF, agn, nome, classe, ccusto, cba2, conta_nome } (flag marcada)
   const fileRef = useRef(null);
   const alvoArquivo = useRef(null);
@@ -268,8 +269,12 @@ export default function BaixarConciliar() {
   // [23/11/2026] conta de loja: a usuaria marca os lancamentos do Mega que somam a linha (como a conciliacao manual do Mega)
   // [02/12/2026] + outras linhas do banco marcadas em "Somar com outra linha do banco" (cliente pagou um pedido em 2 PIX: N linhas x 1 baixa).
   // A CCS_P_GFIN_BXC_CONC ja aceita N x M e confere soma, natureza, conta e janela de datas; aqui so passa as linhas a mais.
-  const conciliarEscolhidos = (item, movs, extras = []) => { const ls = [...(item.linhas || []), ...extras], tot = r2(ls.reduce((s, l) => s + Number(l.valor || 0), 0));
-    pedirConfirmacao([{ ref: item.id, conta, movs: movs.map(m => ({ seq: m.seq, lancto: m.lancto })), cbas: ls.map(l => l.cba) }], api.bxcConciliar, 'Conciliar no Mega?', `${fmtN(movs.length)} lançamento(s) do Mega × ${fmtN(ls.length)} linha(s) do extrato · ${fmt(tot)}. Não baixa nada: só concilia.`); };
+  // [04/12/2026] + descontos: restos ate 0,99 das notas dos lancamentos marcados viram desconto 608 na mesma operacao (sql/62); o titulo quita
+  const conciliarEscolhidos = (item, movs, extras = [], descontos = []) => { const ls = [...(item.linhas || []), ...extras], tot = r2(ls.reduce((s, l) => s + Number(l.valor || 0), 0)), td = r2(descontos.reduce((s, d) => s + d.saldo, 0));
+    pedirConfirmacao([{ ref: item.id, conta, movs: movs.map(m => ({ seq: m.seq, lancto: m.lancto })), cbas: ls.map(l => l.cba), ...(descontos.length ? { descontos: descontos.map(d => ({ seq: d.seq, lancto: d.lancto, valor: d.saldo })) } : {}) }], api.bxcConciliar,
+      descontos.length ? 'Conciliar e Lançar Diferença Desconto?' : 'Conciliar no Mega?',
+      `${fmtN(movs.length)} lançamento(s) do Mega × ${fmtN(ls.length)} linha(s) do extrato · ${fmt(tot)}. ${descontos.length ? `E desconto 608 (classe 468, CC 311) de ${fmt(td)} em ${descontos.map(d => `${d.doc}/${d.parcela} ${fmt(d.saldo)}`).join(', ')}: os títulos ficam quitados.` : 'Não baixa nada: só concilia.'}`); };
+  const restosDe = movs => { const m = new Map(); for (const x of movs) for (const r of (x.restos || [])) if (!m.has(r.lancto)) m.set(r.lancto, r); return [...m.values()]; };
   // [02/12/2026] linhas do banco de OUTROS itens que podem somar com esta: mesma natureza, ate 5 dias (a procedure confere a janela de novo)
   const difDias = (a, b) => Math.round((new Date(`${String(a).slice(0, 10)}T12:00:00Z`) - new Date(`${String(b).slice(0, 10)}T12:00:00Z`)) / 864e5);
   // [03/12/2026] pedido da Quality: as listas do cartao de loja mostram so o DIA da linha do banco; "de - ate" amplia, ate a janela de 5 dias
@@ -614,7 +619,17 @@ export default function BaixarConciliar() {
                     return (sel.size > 0 || extras.length > 0) && <div className="flex flex-wrap items-center gap-3 pt-1">
                       {extras.length > 0 && <span className="text-xs text-gray-400">banco {fmt(alvo)} ({fmtN(extras.length + 1)} linhas)</span>}
                       <span className={`text-xs ${Math.abs(dif) < 0.005 ? 'text-emerald-300' : 'text-rose-300'}`}>marcado {fmt(soma)} {Math.abs(dif) < 0.005 ? '· fecha com o banco' : dif > 0 ? '· ainda falta ' + fmt(dif) : '· passou ' + fmt(-dif)}</span>
-                      <button className="btn-prim text-xs py-1.5" disabled={rodando || !sel.size || Math.abs(dif) >= 0.005} onClick={() => conciliarEscolhidos(item, esc, extras)}><Link2 size={13} /> Conciliar</button>
+                      {(() => { const rs = restosDe(esc), fora = restoFora[item.id] || new Set(), usar = rs.filter(r => !fora.has(r.lancto)), td = r2(usar.reduce((s2, r) => s2 + r.saldo, 0));
+                        return <>
+                          <button className="btn-prim text-xs py-1.5" disabled={rodando || !sel.size || Math.abs(dif) >= 0.005} onClick={() => conciliarEscolhidos(item, esc, extras, usar)}><Link2 size={13} /> {usar.length ? `Conciliar e Lançar Diferença Desconto (${fmt(td)})` : 'Conciliar'}</button>
+                          {/* [04/12/2026] restos ate 0,99 das notas destes lancamentos (sql/62): desconto 608 junto, o titulo quita */}
+                          {rs.length > 0 && <div className="w-full rounded-lg border border-amber-700/40 bg-amber-900/10 p-2 space-y-1">
+                            <div className="text-xs text-gray-300">Restos até R$ 0,99 nas notas destes lançamentos: desconto 608 (classe 468, CC 311) ao conciliar; o título fica quitado.</div>
+                            {rs.map(r => <label key={r.lancto} className="flex items-center gap-2 text-xs cursor-pointer">
+                              <input type="checkbox" className="accent-amber-500" checked={!fora.has(r.lancto)} onChange={() => setRestoFora(x => ({ ...x, [item.id]: toggle(fora, r.lancto) }))} />
+                              <span className="text-gray-400 w-14">{r.tpd}</span><span className="text-gray-200 flex-1">{r.doc}/{r.parcela}</span><span className="font-mono text-amber-200">{fmt(r.saldo)}</span></label>)}
+                          </div>}
+                        </>; })()}
                       {/* [04/12/2026] banco maior que o marcado: a diferenca vira adiantamento de cliente, conciliado junto (sql/60). So com 1 linha do banco. */}
                       {sel.size > 0 && dif > 0.005 && !extras.length && item.linhas?.[0]?.natureza === 'C' && <div className="w-full flex flex-wrap items-center gap-2">
                         <DifCliente opcoes={clientesDe(esc.map(m => ({ id: m.cp_agn, nome: m.contraparte })))} valor={difCli[item.id]} onEscolher={c => setDifCli(x => ({ ...x, [item.id]: c }))} />

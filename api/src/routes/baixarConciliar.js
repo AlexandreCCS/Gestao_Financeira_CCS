@@ -293,6 +293,28 @@ async function clientePorOperacao(movs) {
   }
 }
 
+// [04/12/2026] CONTA DE LOJA - "LANCAR DIFERENCA DESCONTO" (sql/62): a baixa automatica do varejo baixa o que o cliente pagou e o resto (ate 0,99)
+// fica aberto numa parcela da MESMA nota (NFCER 37475/002 0,80). Para cada lancamento de entrada da conta: parcelas da mesma nota (acao de
+// emissao, agente, tipo e documento do titulo baixado) com saldo > 0 e <= 0,99. Medido: 300 lancamentos da 21725 em ~0,4 s.
+async function restosPorOperacao(movs) {
+  for (let i = 0; i < movs.length; i += 300) {
+    const lote = movs.slice(i, i + 300);
+    const rows = await megaQuery(`
+      SELECT DISTINCT M.MOV_IN_NUMLANCTO L, T2.MOV_SEQ_IN_CODIGO S2, T2.MOV_IN_NUMLANCTO L2, T2.TPD_ST_CODIGO TPD, T2.MOV_ST_DOCUMENTO D, T2.MOV_ST_PARCELA P, T2.MOV_RE_SALDOCPACRE SD
+        FROM MEGA.FIN_MOVIMENTO M
+        JOIN MEGA.FIN_MOVIMENTO O ON O.ORG_IN_CODIGO = M.ORG_IN_CODIGO AND O.MOV_TAB_IN_CODIGO = 352 AND O.ACAOM_IN_SEQUENCIA = M.ACAOM_IN_SEQUENCIA AND O.AGN_TAU_ST_CODIGO = 'C'
+        JOIN MEGA.FIN_REFERENCIAFIN R ON R.ORG_IN_CODIGO = O.ORG_IN_CODIGO AND R.MOV_TAB_IN_CODIGO = 352 AND R.MOV_SEQ_IN_CODIGO = O.MOV_SEQ_IN_CODIGO AND R.MOV_IN_NUMLANCTO = O.MOV_IN_NUMLANCTO
+        JOIN MEGA.FIN_MOVIMENTO T ON T.ORG_IN_CODIGO = R.REF_ORG_IN_CODIGO AND T.MOV_TAB_IN_CODIGO = R.REF_MOV_TAB_IN_CODIGO AND T.MOV_SEQ_IN_CODIGO = R.REF_MOV_SEQ_IN_CODIGO AND T.MOV_IN_NUMLANCTO = R.REF_MOV_IN_NUMLANCTO
+                               AND T.AGN_TAU_ST_CODIGO = 'C' AND T.ACAOM_IN_SEQUENCIA <> M.ACAOM_IN_SEQUENCIA
+        JOIN MEGA.FIN_MOVIMENTO T2 ON T2.ORG_IN_CODIGO = T.ORG_IN_CODIGO AND T2.MOV_TAB_IN_CODIGO = 352 AND T2.ACAOM_IN_SEQUENCIA = T.ACAOM_IN_SEQUENCIA AND T2.AGN_IN_CODIGO = T.AGN_IN_CODIGO
+                               AND T2.TPD_ST_CODIGO = T.TPD_ST_CODIGO AND T2.MOV_ST_DOCUMENTO = T.MOV_ST_DOCUMENTO
+       WHERE M.MOV_TAB_IN_CODIGO = 352 AND M.MOV_IN_NUMLANCTO IN (${lote.map(m => num(m.lancto)).join(',')})
+         AND NVL(T2.MOV_BO_SALDOZERADO, 'N') = 'N' AND T2.MOV_RE_SALDOCPACRE > 0 AND T2.MOV_RE_SALDOCPACRE <= 0.99 AND NVL(T2.MOV_CH_SITUACAO, 'N') <> 'C' AND NVL(T2.MOV_BO_PREVISAO, 'N') = 'N'
+         AND EXISTS (SELECT 1 FROM MEGA.FIN_CONTASRECEBER C WHERE C.ORG_IN_CODIGO = T2.ORG_IN_CODIGO AND C.MOV_TAB_IN_CODIGO = 352 AND C.MOV_SEQ_IN_CODIGO = T2.MOV_SEQ_IN_CODIGO AND C.MOV_IN_NUMLANCTO = T2.MOV_IN_NUMLANCTO)`);
+    for (const r of rows) { const m = lote.find(x => x.lancto === num(r.L)); if (m) (m.restos ||= []).push({ seq: num(r.S2), lancto: num(r.L2), tpd: r.TPD || '', doc: r.D || '', parcela: r.P || '', saldo: r2(r.SD) }); }
+  }
+}
+
 // [29/10/2026] COBRANCA DO DIA (Alexandre: conciliar sozinho o que o retorno ja baixou; o retorno segue no Mega, processado pela JOELMA).
 // O retorno gera 1 baixa 706/COB por titulo na data do credito; o banco credita a soma em 1 ou 2 linhas de cobranca (14424/1002 "MOV TIT COB"
 // tpd COB; 1003 "LIQUIDACAO DE COBRANCA" COB ou, ate 13/10, AVCRED "COB") e o boleto hibrido pago por QR Code vem a parte como "PIX QRS".
@@ -578,6 +600,7 @@ export async function motor(agn, filtro = {}) {
   ]);
   const regrasRec = linhas.some(l => l.nat === 'C') ? (await regrasRecDesp().catch(() => [])).filter(r => r.ativo) : [];
   if (conta.loja) await clientePorOperacao(movs.filter(m => !m.cp_agn && m.nat === 'D')).catch(() => {});   // [23/11] adiantamento 704 da tela do Mega
+  if (conta.loja) await restosPorOperacao(movs.filter(m => m.nat === 'D')).catch(() => {});                  // [04/12] restos ate 0,99 (sql/62)
   // [27/11/2026] so loja: calendario de dias uteis da janela (falhou = regra do dia util desligada, fica como antes)
   const uteis = conta.loja && linhas.length ? await diasUteis(addDias(ini, -P.janela - 7), addDias(fim, P.janela + 7), conta.fil_id).catch(() => null) : null;
   // [28/10/2026] rivais de fora do periodo filtrado tambem disputam o lancamento (tela so em 23/10 nao pode dar a 23/10 o lancamento da linha de 21/10)
@@ -887,7 +910,7 @@ export async function motor(agn, filtro = {}) {
     }
     const de = addDias(ini, -P.janela), ate = addDias(fim, P.janela);
     movsLoja = movs.filter(m => m.nat === 'D' && m.data >= de && m.data <= ate && (!m.usado || dono.has(m.lancto)))
-      .map(m => ({ seq: m.seq, lancto: m.lancto, data: m.data, vl: m.vl, tpd: m.tpd, doc: m.doc, hist: m.hist, contraparte: m.contraparte, dono: dono.get(m.lancto) || null }));
+      .map(m => ({ seq: m.seq, lancto: m.lancto, data: m.data, vl: m.vl, tpd: m.tpd, doc: m.doc, hist: m.hist, contraparte: m.contraparte, cp_agn: m.cp_agn, restos: m.restos || undefined, dono: dono.get(m.lancto) || null }));
   }
 
   let lista = itens;
@@ -944,7 +967,7 @@ export async function executarConc(item, ctx) {
   const token = crypto.randomUUID();
   const movs = item.movs.map(m => `${num(m.seq)}:${num(m.lancto)}`).join(';'), cbas = item.cbas.map(Number).join(',');
   try {
-    await megaExec(`BEGIN MEGA.CCS_P_GFIN_BXC_CONC('${token}', ${num(item.org)}, ${num(item.conta)}, ${ctx.usu}, '${ascii(ctx.login, 60)}', '${movs}', '${cbas}', '${ctx.origem}', '${ctx.simular ? 'S' : 'N'}', '${item.tipo_conc === 'M' ? 'M' : 'A'}'${item.janela ? `, ${num(item.janela)}` : ''}); END;`);
+    await megaExec(`BEGIN MEGA.CCS_P_GFIN_BXC_CONC('${token}', ${num(item.org)}, ${num(item.conta)}, ${ctx.usu}, '${ascii(ctx.login, 60)}', '${movs}', '${cbas}', '${ctx.origem}', '${ctx.simular ? 'S' : 'N'}', '${item.tipo_conc === 'M' ? 'M' : 'A'}'${item.janela || item.descontos?.length ? `, ${item.janela ? num(item.janela) : 'NULL'}` : ''}${item.descontos?.length ? `, '${item.descontos.map(d => `${num(d.seq)}:${num(d.lancto)}:${f2(d.valor)}`).join(';')}'` : ''}); END;`);   // [04/12/2026] restos (sql/62)
     return (await lerLogPorToken(token)) || { status: 'X', mensagem: 'O Mega nao devolveu o resultado desta conciliacao.' };
   } catch (e) { return (await lerLogPorToken(token).catch(() => null)) || falhaComunicacao(e, 'a conciliacao'); }
 }
@@ -1246,12 +1269,14 @@ export default async function baixarConciliarRoutes(app) {
     ...opera, schema: { body: { type: 'object', required: ['itens'], properties: { simular: { type: 'boolean' },
       itens: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', required: ['movs', 'cbas'], properties: { ref: { type: 'string', maxLength: 40 }, conta: { type: 'integer' },
         movs: { type: 'array', minItems: 1, maxItems: 60, items: { type: 'object', required: ['seq', 'lancto'], properties: { seq: { type: 'integer' }, lancto: { type: 'integer' } } } },
-        cbas: { type: 'array', minItems: 1, maxItems: 60, items: { type: 'integer', minimum: 1 } } } } } } } }
+        cbas: { type: 'array', minItems: 1, maxItems: 60, items: { type: 'integer', minimum: 1 } },
+        // [04/12/2026] conta de loja: restos ate 0,99 das notas dos lancamentos marcados -> desconto 608 junto (sql/62)
+        descontos: { type: 'array', maxItems: 50, items: { type: 'object', required: ['seq', 'lancto', 'valor'], properties: { seq: { type: 'integer' }, lancto: { type: 'integer' }, valor: { type: 'number', exclusiveMinimum: 0, maximum: 0.99 } } } } } } } } } }
   }, async (req) => {
     const ctx = ctxDe(req, req.body.simular === true), resultados = [];
     for (const it of req.body.itens) {
       let r;
-      try { const li = await orgDasLinhas(it.cbas); r = await executarConc({ org: li.org, conta: li.conta, movs: it.movs, cbas: it.cbas }, ctx); }
+      try { const li = await orgDasLinhas(it.cbas); r = await executarConc({ org: li.org, conta: li.conta, movs: it.movs, cbas: it.cbas, descontos: it.descontos }, ctx); }
       catch (e) { r = { status: 'X', mensagem: String(e.message || e).slice(0, 300) }; }
       req.log.info({ gfin: 'bxc_conciliar', usu: ctx.usu, ref: it.ref, status: r.status, msg: r.mensagem }, 'conciliar lote');
       resultados.push({ ref: it.ref || '', ...r });

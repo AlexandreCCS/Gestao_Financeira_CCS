@@ -198,7 +198,8 @@ export default async function chequesRoutes(app) {
       const b = req.body; const c = ctxDe(req);
       const itens = b.itens.map(i => `${num(i.seq)}:${i.tab ? num(i.tab) : 352}:${i.mseq ? num(i.mseq) : ''}:${num(i.lanc)}:${num(i.valor).toFixed(2)}`).join(';');
       const tok = token();
-      await megaExec(`BEGIN MEGA.CCS_P_GFIN_CHQ_BAIXA('${tok}', '${b.tipo}', ${num(b.org)}, ${num(b.fil)}, ${b.tipo === 'P' ? dt(b.data) : 'NULL'}, '${itens}', ${c.usu}, '${c.login}', '${b.simular ? 'S' : 'N'}'); END;`);
+      // [04/12/2026] a data da baixa do PAGAR e calculada no banco por cheque (GREATEST(hoje, Data Pre), sql/58): `data` da tela nao vale mais
+      await megaExec(`BEGIN MEGA.CCS_P_GFIN_CHQ_BAIXA('${tok}', '${b.tipo}', ${num(b.org)}, ${num(b.fil)}, NULL, '${itens}', ${c.usu}, '${c.login}', '${b.simular ? 'S' : 'N'}'); END;`);
       const r = await resultado(tok);
       const tit = r.log_id ? await megaQuery(`SELECT T.CUS_IN_SEQUENCIA SEQ, T.MOV_ST_DOCUMENTO DOC, T.MOV_ST_PARCELA PARC, T.ORG_IN_CODIGO ORG, T.LGT_RE_VALOR VALOR, T.LANCTO_BAIXA REF, T.ACAOM_IN_SEQUENCIA ACAOM FROM MEGA.CCS_TB_GFIN_CHQ_LOG_TIT T WHERE T.LOG_IN_CODIGO = ${r.log_id} ORDER BY T.LGT_IN_CODIGO`) : [];
       return { ...r, titulos: tit.map(t => ({ seq: num(t.SEQ), doc: t.DOC, parcela: t.PARC, org: num(t.ORG), valor: num(t.VALOR), baixa: t.REF ? num(t.REF) : null, acaom: t.ACAOM ? num(t.ACAOM) : null })) };
@@ -286,11 +287,13 @@ export default async function chequesRoutes(app) {
   // -------- F5 devolucao: registrar (N), reapresentar (R) ou reabrir o contas a receber (A) - CCS_P_GFIN_CHQ_DEVOLUCAO (sql/55)
   app.post('/cheques/devolucao', { ...guard, schema: { body: { type: 'object', required: ['seq', 'alinea', 'acao'], properties: {
       seq: { type: 'integer', minimum: 1 }, data: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, alinea: { type: 'string', minLength: 1, maxLength: 5 },
-      acao: { type: 'string', enum: ['N', 'R', 'A'] }, nova_pre: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, obs: { type: 'string', maxLength: 400 }, simular: { type: 'boolean' }, reabre_pag: { type: 'boolean' } } } } },
+      acao: { type: 'string', enum: ['A'] }, nova_pre: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' }, obs: { type: 'string', maxLength: 400 }, simular: { type: 'boolean' }, reabre_pag: { type: 'boolean' } } } } },
     async (req, reply) => {
       if (!temModulo(req.user, MOD)) return nega(reply);
       const b = req.body; const c = ctxDe(req); const tok = token();
-      await megaExec(`BEGIN MEGA.CCS_P_GFIN_CHQ_DEVOLUCAO('${tok}', ${num(b.seq)}, ${b.data ? dt(b.data) : 'TRUNC(SYSDATE)'}, '${ascii(b.alinea, 5)}', '${b.acao}', ${b.nova_pre ? dt(b.nova_pre) : 'NULL'}, ${str(b.obs, 400)}, ${c.usu}, '${c.login}', '${b.simular ? 'S' : 'N'}', '${b.reabre_pag ? 'S' : 'N'}'); END;`);   // [03/12/2026] P_REABRE_PAG (sql/56)
+      // [04/12/2026] Alexandre: devolucao SEMPRE reabre os titulos (acao A; schema so aceita A) e a alinea 11 nao e mais aceita
+      if (String(b.alinea).trim() === '11') return reply.code(400).send({ error: 'dados', message: 'Alinea 11 nao e mais usada na devolucao: escolha outra alinea.' });
+      await megaExec(`BEGIN MEGA.CCS_P_GFIN_CHQ_DEVOLUCAO('${tok}', ${num(b.seq)}, ${b.data ? dt(b.data) : 'TRUNC(SYSDATE)'}, '${ascii(b.alinea, 5)}', 'A', NULL, ${str(b.obs, 400)}, ${c.usu}, '${c.login}', '${b.simular ? 'S' : 'N'}', 'S'); END;`);   // [03/12/2026] P_REABRE_PAG (sql/56) | [04/12/2026] sempre S: devolucao sempre reabre o CP do repasse
       return resultado(tok);
     });
 

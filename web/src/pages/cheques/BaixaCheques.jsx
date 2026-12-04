@@ -15,7 +15,10 @@ const fmtN  = v => Number(v || 0).toLocaleString('pt-BR');
 const fmtBr = s => (s ? String(s).slice(0, 10).split('-').reverse().join('/') : '—');
 const fmtHr = s => (s ? `${fmtBr(s)} ${String(s).slice(11, 16)}` : '—');
 const r2 = v => Math.round(Number(v || 0) * 100) / 100;
-const hojeIso = () => new Date().toISOString().slice(0, 10);
+// [04/12/2026] data LOCAL (toISOString e UTC: depois das 21h ja dava o dia seguinte)
+const hojeIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+// [04/12/2026] data da baixa do PAGAR por cheque, a mesma regra do banco (sql/58): ate a Data Pre = Data Pre; depois dela = hoje
+const dataBaixaPag = c => { const pre = String(c.dt_pre || '').slice(0, 10); const h = hojeIso(); return pre && pre > h ? pre : h; };
 
 function Agente({ tau, value, nome, onChange }) {
   const [q, setQ] = useState(''); const [itens, setItens] = useState([]); const [busy, setBusy] = useState(false); const t = useRef(null);
@@ -38,7 +41,6 @@ export default function BaixaCheques({ tipo }) {
   const [doc, setDoc] = useState('');
   const [titulos, setTitulos] = useState(null);
   const [aloc, setAloc] = useState({});                 // chave titulo -> valor alocado (string)
-  const [data, setData] = useState(hojeIso());
   const [sim, setSim] = useState(null); const [res, setRes] = useState(null); const [rodando, setRodando] = useState(false); const [erro, setErro] = useState('');
   const [hist, setHist] = useState(null);
   const chaveT = t => `${t.org}:${t.tab}:${t.mseq}:${t.lanc}`;
@@ -52,6 +54,7 @@ export default function BaixaCheques({ tipo }) {
 
   const selecionados = Object.values(sel);
   const totalCheques = useMemo(() => r2(selecionados.reduce((a, c) => a + (R ? c.saldo_rec : c.saldo_pag), 0)), [sel]);
+  const datasPag = useMemo(() => [...new Set(selecionados.map(dataBaixaPag))].sort(), [sel]);
   const org = selecionados[0]?.org || Number(filtros?.filiais?.find(x => String(x.fil) === fil)?.org) || 20;
   useEffect(() => { if (R && selecionados.length && !agn) { setAgn(selecionados[0].agn); setAgnNome(selecionados[0].agn_nome); } }, [sel]);
 
@@ -86,7 +89,7 @@ export default function BaixaCheques({ tipo }) {
   async function rodar(simular) {
     setRodando(true); setErro('');
     try {
-      const r = await api.chqBaixa({ tipo, org, fil: Number(fil), data: R ? undefined : data, simular, itens: itens.filter(x => !x.erro).map(x => ({ seq: x.seq, tab: x.tab, mseq: x.mseq, lanc: x.lanc, valor: x.valor })) });
+      const r = await api.chqBaixa({ tipo, org, fil: Number(fil), simular, itens: itens.filter(x => !x.erro).map(x => ({ seq: x.seq, tab: x.tab, mseq: x.mseq, lanc: x.lanc, valor: x.valor })) });
       if (simular) { setSim(r); setRodando(false); return r; }
       else if (r.status === 'B') { setRes(r); setSel({}); setAloc({}); setTitulos(null); setAgn(null); setAgnNome(''); setSim(null); carregarCheques(); }
       else setErro(r.mensagem || 'Recusado.');
@@ -102,7 +105,7 @@ export default function BaixaCheques({ tipo }) {
     <div className="p-6 space-y-5 max-w-[1500px] mx-auto">
       <div className="flex flex-wrap items-end gap-4">
         <div><h1 className="text-2xl font-semibold text-gray-100 tracking-tight">{R ? 'Baixar contas a receber com cheque' : 'Pagar contas a pagar com cheque (repasse)'}</h1>
-          <p className="text-sm text-gray-500">{R ? 'Escolha os cheques e os títulos do cliente. A baixa sai na Data Pré do cheque, como no Mega (ação 706, conta 1100).' : 'Escolha os cheques da carteira e as duplicatas aprovadas do fornecedor. Sai na data informada (ação 705, forma CHP, conta 1100).'}</p></div>
+          <p className="text-sm text-gray-500">{R ? 'Escolha os cheques e os títulos do cliente. A baixa sai na Data Pré do cheque, como no Mega (ação 706, conta 1100).' : 'Escolha os cheques da carteira e as duplicatas aprovadas do fornecedor. Sai na Data Pré do cheque, ou hoje se ela já passou (ação 705, forma CHP, conta 1100).'}</p></div>
         <div className="ml-auto flex items-center gap-2">
           <select className="input w-auto" value={fil} onChange={e => { setFil(e.target.value); setSel({}); }}>{(filtros?.filiais || []).map(x => <option key={x.fil} value={x.fil}>{x.fil} · {x.nome}</option>)}</select>
           <button className="btn-ghost text-xs" onClick={carregarCheques}><RefreshCw size={14} /> Atualizar</button>
@@ -142,7 +145,10 @@ export default function BaixaCheques({ tipo }) {
           </div>
           {R && selecionados.length > 0 && agn && selecionados.some(c => c.agn !== agn) && <div className="text-[11px] text-amber-300 flex items-center gap-1"><AlertTriangle size={12} /> cheque de terceiro: o título é de outro cliente que não o do cheque.</div>}
           <div className="text-[11px] text-gray-600">Só títulos da organização {org} (a do cheque): o Mega não baixa título de outra organização com cheque.</div>
-          {!R && <label className="text-xs text-gray-400 flex items-center gap-2">Data da baixa <input type="date" className="input w-auto" value={data} onChange={e => { setData(e.target.value); setSim(null); }} /><span className="text-gray-600">(Solicitação Financeira usa a Data Pré do cheque, ou hoje se já passou)</span></label>}
+          {/* [04/12/2026] data da baixa travada: calculada por cheque (Data Pré; se já passou, hoje). O banco aplica a mesma regra. */}
+          {!R && <div className="text-xs text-gray-400 flex flex-wrap items-center gap-2">Data da baixa
+            <span className="input w-auto py-1 bg-ink-900 text-gray-200 cursor-not-allowed" title="Automática: não pode ser alterada">{datasPag.length === 0 ? '—' : datasPag.length === 1 ? fmtBr(datasPag[0]) : 'por cheque (ver abaixo)'}</span>
+            <span className="text-gray-600">(automática: a Data Pré do cheque; se ela já passou, hoje. O contas a pagar é baixado na mesma data.)</span></div>}
           {titulos === null && agn && <div className="text-xs text-gray-400 flex items-center gap-2 py-4 justify-center"><Loader2 size={14} className="animate-spin" /> buscando títulos…</div>}
           {titulos && titulos.length === 0 && <div className="text-xs text-gray-500 py-4 text-center">Nenhum título em aberto.</div>}
           {titulos && titulos.length > 0 && (<>
@@ -165,7 +171,7 @@ export default function BaixaCheques({ tipo }) {
       {/* 3. resumo + simular/gravar */}
       <div className="card p-4 space-y-3">
         <h2 className="text-sm font-semibold text-gray-200">3. Confirmação</h2>
-        {itens.filter(x => !x.erro).length > 0 && <div className="flex flex-wrap gap-2 text-xs">{itens.filter(x => !x.erro).map((x, i) => <span key={i} className="px-2 py-1 rounded bg-ink-900 border border-ink-700 text-gray-300">cheque {x.seq} → {x.doc}-{x.parcela} <span className="text-gray-100">{fmt(x.valor)}</span></span>)}</div>}
+        {itens.filter(x => !x.erro).length > 0 && <div className="flex flex-wrap gap-2 text-xs">{itens.filter(x => !x.erro).map((x, i) => <span key={i} className="px-2 py-1 rounded bg-ink-900 border border-ink-700 text-gray-300">cheque {x.seq} → {x.doc}-{x.parcela} <span className="text-gray-100">{fmt(x.valor)}</span>{!R && sel[x.seq] ? <span className="text-gray-500"> · baixa em {fmtBr(dataBaixaPag(sel[x.seq]))}</span> : null}</span>)}</div>}
         {sim && <div className={`text-sm rounded-lg p-3 flex items-start gap-2 ${sim.status === 'S' ? 'bg-emerald-900/30 text-emerald-200' : 'bg-rose-900/40 text-rose-200'}`}>{sim.status === 'S' ? <CheckCircle2 size={16} /> : <AlertTriangle size={16} />}<span>{sim.mensagem}</span></div>}
         <div className="flex gap-2 justify-end">
           <button className="btn-ghost text-xs" disabled={rodando || !podeSimular} onClick={() => rodar(true)}>{rodando ? <Loader2 size={13} className="animate-spin" /> : null} Simular</button>

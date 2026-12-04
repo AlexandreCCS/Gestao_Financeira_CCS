@@ -115,8 +115,8 @@ export default async function pagamentosRoutes(app) {
       // comportamento agregado 12 m (do score)
       megaQuery(`
         SELECT SUM(VL_PAGO_12M) AS VL, SUM(QT_PAG_12M) AS QT,
-               SUM(NVL(ATRASO_MEDIO_12M,0) * NVL(QT_PAG_12M,0)) / NULLIF(SUM(QT_PAG_12M),0) AS ATRASO,
-               SUM(NVL(PCT_PRAZO_12M,0) * NVL(QT_PAG_12M,0)) / NULLIF(SUM(QT_PAG_12M),0) AS PCT
+               ROUND(SUM(NVL(ATRASO_MEDIO_12M,0) * NVL(QT_PAG_12M,0)) / NULLIF(SUM(QT_PAG_12M),0), 2) AS ATRASO,
+               ROUND(SUM(NVL(PCT_PRAZO_12M,0) * NVL(QT_PAG_12M,0)) / NULLIF(SUM(QT_PAG_12M),0), 4) AS PCT
           FROM MEGA.CCS_TB_GFIN_FORN_SCORE WHERE AGN_IN_CODIGO NOT IN ${GRUPO}`)
     ]);
 

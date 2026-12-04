@@ -16,6 +16,11 @@ import FichaCliente    from './pages/credito/FichaCliente.jsx';
 import ParametrosScore from './pages/credito/ParametrosScore.jsx';
 import AjudaCredito    from './pages/credito/Ajuda.jsx';
 import PainelExecutivo from './pages/credito/PainelExecutivo.jsx';
+// [04/12/2026 - Alexandre Carvalho] Inteligencia de Pagamentos (contas a pagar)
+import PainelPagamentos from './pages/pagamentos/PainelPagamentos.jsx';
+import CarteiraFornecedores from './pages/pagamentos/CarteiraFornecedores.jsx';
+import FichaFornecedor from './pages/pagamentos/FichaFornecedor.jsx';
+import ParametrosFornecedor from './pages/pagamentos/ParametrosFornecedor.jsx';
 // [10/07/2026 - Alexandre Carvalho] modulo Liberacao de Data de Baixa
 import LiberacaoBaixa from './pages/LiberacaoBaixa.jsx';
 import LiberacaoExcAlt from './pages/LiberacaoExcAlt.jsx';
@@ -94,6 +99,11 @@ createRoot(document.getElementById('root')).render(
       <Route path="/credito/cliente/:agn" element={<Protect modulo="CREDITO"><FichaCliente /></Protect>} />
       <Route path="/credito/parametros"   element={<Protect modulo="CREDITO" adminOnly><ParametrosScore /></Protect>} />
       <Route path="/credito/ajuda"        element={<Protect modulo="CREDITO"><AjudaCredito /></Protect>} />
+      {/* [04/12/2026 - Alexandre Carvalho] modulo Inteligencia de Pagamentos (permissao PAGAMENTOS, sql/57) */}
+      <Route path="/pagamentos/painel"          element={<Protect modulo="PAGAMENTOS"><PainelPagamentos /></Protect>} />
+      <Route path="/pagamentos/carteira"        element={<Protect modulo="PAGAMENTOS"><CarteiraFornecedores /></Protect>} />
+      <Route path="/pagamentos/fornecedor/:agn" element={<Protect modulo="PAGAMENTOS"><FichaFornecedor /></Protect>} />
+      <Route path="/pagamentos/parametros"      element={<Protect modulo="PAGAMENTOS" adminOnly><ParametrosFornecedor /></Protect>} />
       {/* [10/07/2026 - Alexandre Carvalho] modulo Liberacao de Data de Baixa */}
       <Route path="/liberacao-baixa" element={<Protect modulo="LIBERACAO_BAIXA"><LiberacaoBaixa /></Protect>} />
       <Route path="/liberacao-exc-alt" element={<Protect modulo="LIBERACAO_BAIXA"><LiberacaoExcAlt /></Protect>} />

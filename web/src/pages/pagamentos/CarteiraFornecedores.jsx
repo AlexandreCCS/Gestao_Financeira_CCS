@@ -1,0 +1,162 @@
+// [04/12/2026 - CRIADO POR ALEXANDRE CARVALHO] Inteligencia de Pagamentos > Carteira de Fornecedores.
+// Grid de todos os fornecedores pontuados (score 0-1000 + classe A-E = prioridade/atencao),
+// saldo real, vencido, a vencer, comportamento da Quality com ele. Linha abre a Ficha. Excel.
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { FileSpreadsheet, Search, Gauge, AlertTriangle, SlidersHorizontal, Wallet } from 'lucide-react';
+import * as XLSX from 'xlsx';
+import { api, getSession } from '../../api/client';
+import { ClasseBadge, ScoreBar } from '../credito/CarteiraCredito.jsx';
+
+const fmt  = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const fmtN = v => Number(v || 0).toLocaleString('pt-BR');
+const FAIXAS = ['todas', 'A', 'B', 'C', 'D', 'E'];
+
+export default function CarteiraFornecedores() {
+  const nav = useNavigate();
+  const isAdmin = getSession()?.user?.perm === 'A';
+  const [resp, setResp] = useState(null);
+  const [busy, setBusy] = useState(true);
+  const [erro, setErro] = useState('');
+  const [busca, setBusca] = useState('');
+  const [classe, setClasse] = useState('todas');
+  const [soComSaldo, setSoComSaldo] = useState(true);
+  const [incluirGrupo, setIncluirGrupo] = useState(false);
+  const [ordem, setOrdem] = useState('score');
+
+  async function carregar() {
+    setBusy(true); setErro('');
+    try { setResp(await api.pagCarteira()); } catch (e) { setErro(e.message || 'Erro ao carregar carteira'); setResp(null); }
+    finally { setBusy(false); }
+  }
+  useEffect(() => { carregar(); }, []);
+
+  const linhas = useMemo(() => {
+    if (!resp) return [];
+    let arr = resp.fornecedores;
+    if (!incluirGrupo) arr = arr.filter(f => !f.grupo);
+    if (soComSaldo) arr = arr.filter(f => f.saldo_total > 0 || f.saldo_nr > 0);
+    if (classe !== 'todas') arr = arr.filter(f => f.classe === classe);
+    if (busca.trim()) { const q = busca.toLowerCase(); arr = arr.filter(f => String(f.agn_id).includes(q) || (f.fornecedor || '').toLowerCase().includes(q)); }
+    const key = { score: f => f.score || 0, vencido: f => f.saldo_vencido, saldo: f => f.saldo_total, av30: f => f.av30, pago: f => f.pago_12m }[ordem] || (f => f.score || 0);
+    return [...arr].sort((a, b) => key(b) - key(a));
+  }, [resp, incluirGrupo, soComSaldo, classe, busca, ordem]);
+
+  function exportXlsx() {
+    const dados = linhas.map(f => ({
+      'Cód.': f.agn_id, Fornecedor: f.fornecedor, Score: f.score, Classe: f.classe,
+      'Saldo real': f.saldo_total, 'Vencido': f.saldo_vencido, 'A vencer': f.saldo_avencer, 'A vencer 7d': f.av7, 'A vencer 30d': f.av30,
+      'Vencido 180+': f.vl_180p, 'Títulos': f.qt_tit_total, 'Títulos vencidos': f.qt_tit_vencidos, 'Maior atraso (d)': f.maior_atraso_dias,
+      'Prorrogados': f.qt_prorrogados, 'Não reconhecido': f.saldo_nr, 'Pago 12m': f.pago_12m, 'Pagamentos 12m': f.qt_pag_12m,
+      'Atraso médio da Quality (d)': f.atraso_medio_12m, '% pago no prazo': f.pct_prazo_12m, '% dos pagamentos': f.share_12m,
+      Dependência: f.componentes.dependencia, Exposição: f.componentes.exposicao, Comportamento: f.componentes.comportamento,
+      'Empresa do grupo': f.grupo ? 'Sim' : 'Não'
+    }));
+    const ws = XLSX.utils.json_to_sheet(dados); const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Carteira de Fornecedores');
+    XLSX.writeFile(wb, `carteira-fornecedores-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  }
+
+  const kpi = resp?.kpi;
+  return (
+    <div className="p-6 space-y-6 max-w-6xl mx-auto">
+      <div className="flex items-start justify-between">
+        <div>
+          <h1 className="text-xl font-bold text-prim-400">Inteligência de Pagamentos · Carteira de Fornecedores</h1>
+          <p className="text-sm text-gray-400">Score 0–1000 e classe A–E de cada fornecedor: quanto a Quality depende dele e o que custa atrasá-lo. Recalculado diariamente.</p>
+        </div>
+        {isAdmin && <button className="btn-ghost" onClick={() => nav('/pagamentos/parametros')}><SlidersHorizontal size={16} /> Parâmetros do Score</button>}
+      </div>
+
+      {erro && <div className="bg-red-900/40 text-red-200 text-sm rounded p-3">{erro}</div>}
+
+      {kpi && (
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+          <Kpi icon={<Gauge size={16} />} label="Fornecedores com saldo" value={fmtN(kpi.qt_fornecedores)} sub="terceiros, título reconhecido" color="prim" />
+          <Kpi icon={<Wallet size={16} />} label="Real em aberto" value={fmt(kpi.vl_total)} sub="terceiros reconhecidos" color="prim" />
+          <Kpi icon={<AlertTriangle size={16} />} label="Vencido" value={fmt(kpi.vl_vencido)} sub="do contas a pagar real" color="rose" />
+          <Kpi icon={<Gauge size={16} />} label="Score médio" value={fmtN(kpi.score_medio)} sub="maior = mais atenção" color="acc" />
+        </div>
+      )}
+      {kpi && (
+        <div className="card p-3 flex flex-wrap gap-2">
+          {['A','B','C','D','E'].map(k => (
+            <div key={k} className="flex items-center gap-1.5 text-xs">
+              <ClasseBadge classe={k} />
+              <span className="text-gray-300">{fmtN(kpi.por_classe?.[k]?.qt || 0)} fornec.</span>
+              <span className="text-gray-500">· {fmt(kpi.por_classe?.[k]?.vl_vencido || 0)} vencido</span>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {resp && (
+        <div className="card overflow-hidden">
+          <div className="bg-ink-900 px-4 py-3 border-b border-ink-700 flex flex-wrap gap-2 items-center">
+            <span className="text-sm font-semibold mr-1">Fornecedores</span>
+            <div className="flex gap-1">
+              {FAIXAS.map(k => (
+                <button key={k} className={`px-3 py-1 rounded text-xs transition ${classe === k ? 'bg-prim-600 text-white' : 'bg-ink-800 hover:bg-ink-700 text-gray-300'}`} onClick={() => setClasse(k)}>
+                  {k === 'todas' ? 'Todas' : `Classe ${k}`}
+                </button>
+              ))}
+            </div>
+            <select className="bg-ink-800 text-xs text-gray-300 rounded px-2 py-1" value={ordem} onChange={e => setOrdem(e.target.value)}>
+              <option value="score">ordenar por score</option><option value="vencido">por vencido</option><option value="saldo">por saldo real</option>
+              <option value="av30">por a vencer 30d</option><option value="pago">por pago 12m</option>
+            </select>
+            <label className="flex items-center gap-1.5 text-xs text-gray-300 ml-2 cursor-pointer"><input type="checkbox" checked={soComSaldo} onChange={e => setSoComSaldo(e.target.checked)} /> só com saldo em aberto</label>
+            <label className="flex items-center gap-1.5 text-xs text-gray-300 cursor-pointer"><input type="checkbox" checked={incluirGrupo} onChange={e => setIncluirGrupo(e.target.checked)} /> incluir empresas do grupo</label>
+            <div className="ml-auto flex items-center gap-2 bg-ink-800 px-2 rounded">
+              <Search size={14} className="text-gray-500" />
+              <input className="bg-transparent outline-none py-1 text-sm w-52" placeholder="Buscar fornecedor ou código..." value={busca} onChange={e => setBusca(e.target.value)} />
+            </div>
+            <button className="btn-ghost" onClick={exportXlsx} disabled={linhas.length === 0}><FileSpreadsheet size={16} /> Excel</button>
+          </div>
+          <div className="px-4 py-2 bg-ink-900/50 border-b border-ink-700 text-xs text-gray-400">{fmtN(linhas.length)} fornecedor(es) — clique numa linha para abrir a ficha</div>
+          <div className="overflow-auto max-h-[58vh]">
+            <table className="w-full text-sm">
+              <thead className="bg-ink-900/70 text-gray-400 uppercase text-xs sticky top-0">
+                <tr>
+                  <th className="text-left p-2 pl-4">Fornecedor</th><th className="text-center p-2 w-16">Classe</th><th className="text-left p-2 w-40">Score</th>
+                  <th className="text-right p-2">Saldo real</th><th className="text-right p-2">Vencido</th><th className="text-right p-2">A vencer 30d</th>
+                  <th className="text-right p-2">Maior atraso</th><th className="text-right p-2">Pago 12m</th><th className="text-right p-2 pr-4">No prazo</th>
+                </tr>
+              </thead>
+              <tbody>
+                {linhas.map(f => (
+                  <tr key={f.agn_id} className="border-t border-ink-700 hover:bg-ink-800/50 cursor-pointer" onClick={() => nav(`/pagamentos/fornecedor/${f.agn_id}`)}>
+                    <td className="p-2 pl-4">
+                      <div className="text-gray-200 flex items-center gap-1.5">
+                        {f.fornecedor}
+                        {f.grupo && <span className="text-[9px] px-1 py-0.5 rounded bg-ink-700 text-gray-400">GRUPO</span>}
+                        {f.saldo_nr > 0 && <span className="text-[9px] px-1 py-0.5 rounded bg-amber-900/50 text-amber-300" title={`${fmt(f.saldo_nr)} em títulos não reconhecidos`}>NÃO RECONH.</span>}
+                      </div>
+                      <div className="text-xs text-gray-500 font-mono">cód. {f.agn_id} · {f.share_12m}% dos pagamentos</div>
+                    </td>
+                    <td className="p-2 text-center"><ClasseBadge classe={f.classe} /></td>
+                    <td className="p-2"><ScoreBar score={f.score} /></td>
+                    <td className="p-2 text-right font-mono text-gray-300">{fmt(f.saldo_total)}</td>
+                    <td className="p-2 text-right font-mono text-rose-300">{f.saldo_vencido ? fmt(f.saldo_vencido) : '—'}</td>
+                    <td className="p-2 text-right font-mono text-gray-300">{f.av30 ? fmt(f.av30) : '—'}</td>
+                    <td className="p-2 text-right font-mono"><span className={f.maior_atraso_dias > 90 ? 'text-rose-400 font-bold' : f.maior_atraso_dias > 30 ? 'text-amber-400' : 'text-gray-400'}>{f.maior_atraso_dias ? `${fmtN(f.maior_atraso_dias)}d` : '—'}</span></td>
+                    <td className="p-2 text-right font-mono text-gray-400">{f.pago_12m ? fmt(f.pago_12m) : '—'}</td>
+                    <td className="p-2 pr-4 text-right font-mono"><span className={f.qt_pag_12m === 0 ? 'text-gray-600' : f.pct_prazo_12m >= 85 ? 'text-emerald-400' : 'text-amber-400'}>{f.qt_pag_12m ? `${f.pct_prazo_12m}%` : '—'}</span></td>
+                  </tr>
+                ))}
+                {linhas.length === 0 && <tr><td colSpan={9} className="p-8 text-center text-gray-500">{busy ? 'Carregando...' : 'Nenhum fornecedor no filtro.'}</td></tr>}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+      {busy && !resp && <div className="text-gray-400 text-sm">Carregando carteira...</div>}
+    </div>
+  );
+}
+
+function Kpi({ icon, label, value, sub, color = 'prim' }) {
+  const map = { prim: { border: 'border-prim-500', text: 'text-prim-400' }, acc: { border: 'border-acc-500', text: 'text-acc-500' }, rose: { border: 'border-rose-500', text: 'text-rose-400' } };
+  const c = map[color] || map.prim;
+  return (<div className={`kpi border-l-4 ${c.border}`}><div className="kpi-label flex items-center gap-1">{icon} {label}</div><div className={`kpi-value ${c.text}`}>{value}</div>{sub && <div className="text-xs text-gray-500 mt-0.5">{sub}</div>}</div>);
+}

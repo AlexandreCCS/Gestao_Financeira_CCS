@@ -17,6 +17,8 @@ import fluxoDocsRoutes    from './routes/fluxoDocs.js';
 import adminRoutes        from './routes/admin.js';
 import inadimplenciaRoutes from './routes/inadimplencia.js';
 import creditoRoutes       from './routes/credito.js';
+// [04/12/2026 - Alexandre Carvalho] Inteligencia de Pagamentos (contas a pagar; sql/57)
+import pagamentosRoutes    from './routes/pagamentos.js';
 // [10/07/2026 - Alexandre Carvalho] modulo Liberacao de Data de Baixa
 import liberacaoBaixaRoutes from './routes/liberacaoBaixa.js';
 import calculadoraJurosRoutes from './routes/calculadoraJuros.js';   // [26/11/2026] Baixas/Conciliacao > Calculadora de juros e multa
@@ -86,6 +88,7 @@ await app.register(fluxoCaixaRoutes);
 await app.register(adminRoutes);
 await app.register(inadimplenciaRoutes);
 await app.register(creditoRoutes);
+await app.register(pagamentosRoutes);
 await app.register(liberacaoBaixaRoutes);
 await app.register(calculadoraJurosRoutes);
 await app.register(liberacaoAgentesRoutes);

@@ -1,0 +1,328 @@
+// [04/12/2026 - CRIADO POR ALEXANDRE CARVALHO] Rotas do modulo Inteligencia de
+// Pagamentos do Gestor Financeiro CCS - Fase 1 (espelho do modulo de credito,
+// aplicado ao CONTAS A PAGAR). So leitura no Mega; tabelas proprias:
+// CCS_TB_GFIN_FORN_SNAP (fotografia diaria), CCS_TB_GFIN_FORN_SCORE, CCS_TB_GFIN_FORN_PARAM (sql/57).
+//   GET /pagamentos/painel           - KPIs, aging, classes, evolucao, forecast de desembolso,
+//                                      gap de caixa, analise por filial, top credores, pagamentos por mes
+//   GET /pagamentos/carteira         - todos os fornecedores pontuados
+//   GET /pagamentos/fornecedor/:agn  - ficha do fornecedor (score, carteira ao vivo, serie, titulos, pagamentos)
+//   GET /pagamentos/parametros (admin) / PUT - pesos e faixas
+// Regra de leitura: REAL = titulos reconhecidos (MOV_BO_TITRECONHECIDO='S'); NAO RECONHECIDOS
+// ficam sempre separados (*_nr); GRUPO = whitelist interna (CH_GRUPO='S') fica fora das medias.
+import { megaQuery, megaExec } from '../soap/mega.js';
+
+async function adminOnly(req, reply) {
+  if (req.user?.perm !== 'A') {
+    return reply.code(403).send({ error: 'admin_only', message: 'Acesso restrito a administradores.' });
+  }
+}
+const num = v => Number(v || 0);
+const pct = (a, b) => b > 0 ? Math.round(a / b * 1000) / 10 : 0;
+
+// whitelist interna do grupo (mesma lista do sql/57 e do modulo de credito)
+const GRUPO = `(0,1,9,10,20,30,40,90,100,200,300,400,401,402,403,404,450,460,500,501,502,503,504,550,560,570,600,700,710,800,900,950,960,970,999,21574,21704,21703)`;
+const SNAP_HOJE = `S.SNAP_DT = (SELECT MAX(SNAP_DT) FROM MEGA.CCS_TB_GFIN_FORN_SNAP)`;
+const NOME = `NVL(G.AGN_ST_NOME, G.AGN_ST_FANTASIA)`;
+
+export default async function pagamentosRoutes(app) {
+  const guard = { preHandler: [app.authenticate] };
+
+  // Painel Executivo --------------------------------------------------------
+  app.get('/pagamentos/painel', guard, async () => {
+    const [kpiR, grupoR, classeR, evolR, fcR, recR, filialR, topR, mesR, pagR] = await Promise.all([
+      // KPIs do real (terceiros reconhecidos) + nao reconhecidos
+      megaQuery(`
+        SELECT COUNT(*) AS QT_FORN,
+               SUM(CASE WHEN S.SALDO_VENCIDO > 0 THEN 1 ELSE 0 END) AS QT_COM_VENCIDO,
+               SUM(S.SALDO_TOTAL) AS VL_TOTAL, SUM(S.SALDO_VENCIDO) AS VL_VENCIDO, SUM(S.SALDO_AVENCER) AS VL_AVENCER,
+               SUM(S.VL_AVENCER_7) AS AV7, SUM(S.VL_AVENCER_30) AS AV30, SUM(S.VL_AVENCER_60) AS AV60, SUM(S.VL_AVENCER_90) AS AV90,
+               SUM(S.VL_D1_30) AS D1_30, SUM(S.VL_D31_60) AS D31_60, SUM(S.VL_D61_90) AS D61_90,
+               SUM(S.VL_D91_180) AS D91_180, SUM(S.VL_D180P) AS D180P,
+               SUM(S.SALDO_NR) AS VL_NR, SUM(S.VENCIDO_NR) AS VENC_NR, SUM(S.QT_NR) AS QT_NR,
+               SUM(S.QT_PRORROGADOS) AS QT_PRORROG,
+               ROUND(AVG(SC.SCORE)) AS SCORE_MEDIO,
+               TO_CHAR(MAX(S.SNAP_DT),'YYYY-MM-DD') AS SNAP_DT
+          FROM MEGA.CCS_TB_GFIN_FORN_SNAP S, MEGA.CCS_TB_GFIN_FORN_SCORE SC
+         WHERE SC.AGN_IN_CODIGO (+) = S.AGN_IN_CODIGO AND ${SNAP_HOJE} AND S.CH_GRUPO = 'N'`),
+      // empresas do grupo (separado)
+      megaQuery(`
+        SELECT COUNT(*) AS QT, SUM(S.SALDO_TOTAL) AS VL_TOTAL, SUM(S.SALDO_VENCIDO) AS VL_VENCIDO, SUM(S.SALDO_NR) AS VL_NR
+          FROM MEGA.CCS_TB_GFIN_FORN_SNAP S WHERE ${SNAP_HOJE} AND S.CH_GRUPO = 'S'`),
+      megaQuery(`
+        SELECT NVL(SC.CLASSE,'?') AS CLASSE, COUNT(*) AS QT, SUM(S.SALDO_TOTAL) AS VL_TOTAL, SUM(S.SALDO_VENCIDO) AS VL_VENCIDO
+          FROM MEGA.CCS_TB_GFIN_FORN_SNAP S, MEGA.CCS_TB_GFIN_FORN_SCORE SC
+         WHERE SC.AGN_IN_CODIGO (+) = S.AGN_IN_CODIGO AND ${SNAP_HOJE} AND S.CH_GRUPO = 'N'
+         GROUP BY NVL(SC.CLASSE,'?')`),
+      megaQuery(`
+        SELECT TO_CHAR(SNAP_DT,'YYYY-MM-DD') AS DT, SUM(SALDO_TOTAL) AS VL_TOTAL, SUM(SALDO_VENCIDO) AS VL_VENCIDO,
+               SUM(SALDO_NR) AS VL_NR, ROUND(AVG(SCORE)) AS SCORE_MEDIO
+          FROM MEGA.CCS_TB_GFIN_FORN_SNAP
+         WHERE SNAP_DT >= TRUNC(SYSDATE) - 90 AND CH_GRUPO = 'N'
+         GROUP BY SNAP_DT ORDER BY SNAP_DT`),
+      // forecast de desembolso por semana (8 semanas) + atraso medio ponderado - AO VIVO, real, terceiros
+      megaQuery(`
+        SELECT FLOOR((TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) - TRUNC(SYSDATE)) / 7) AS SEM,
+               SUM(C.SALDO_EM_ABERTO) AS VL, COUNT(*) AS QT
+          FROM MEGA.FIN_VW_CONTASPAGAR C
+         WHERE C.SALDO_EM_ABERTO > 0 AND NVL(C.MOV_BO_TITRECONHECIDO,'N') = 'S'
+           AND C.AGN_IN_CODIGO NOT IN ${GRUPO}
+           AND TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) >= TRUNC(SYSDATE)
+           AND TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) <  TRUNC(SYSDATE) + 56
+         GROUP BY FLOOR((TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) - TRUNC(SYSDATE)) / 7)
+         ORDER BY 1`),
+      // recebimento previsto 30 dias (contas a receber, clientes externos do modulo de credito) para o gap de caixa
+      megaQuery(`
+        SELECT SUM(CASE WHEN C.MOV_DT_PRORROGADO >= TRUNC(SYSDATE) AND C.MOV_DT_PRORROGADO < TRUNC(SYSDATE)+30 THEN C.SALDO_EM_ABERTO ELSE 0 END) AS J30,
+               SUM(CASE WHEN C.MOV_DT_PRORROGADO >= TRUNC(SYSDATE) AND C.MOV_DT_PRORROGADO < TRUNC(SYSDATE)+7  THEN C.SALDO_EM_ABERTO ELSE 0 END) AS J7
+          FROM MEGA.FIN_VW_CONTASRECEBER C,
+               (SELECT AGN_IN_CODIGO, CH_INTERNO, CH_GRUPO_ISENTO FROM MEGA.CCS_TB_GFIN_CARTEIRA_SNAP
+                 WHERE SNAP_DT = (SELECT MAX(SNAP_DT) FROM MEGA.CCS_TB_GFIN_CARTEIRA_SNAP)) X
+         WHERE X.AGN_IN_CODIGO (+) = C.AGN_IN_CODIGO
+           AND C.SALDO_EM_ABERTO > 0 AND C.TPD_ST_CODIGO NOT IN ('PDV')
+           AND NVL(X.CH_INTERNO,'N') = 'N' AND NVL(X.CH_GRUPO_ISENTO,'N') = 'N'`),
+      // analise por filial (ao vivo, terceiros): real + nao reconhecido separado
+      megaQuery(`
+        SELECT C.FIL_IN_CODIGO AS FIL,
+               COUNT(DISTINCT CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='S' THEN C.AGN_IN_CODIGO END) AS QT_FORN,
+               SUM(CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='S' THEN C.SALDO_EM_ABERTO ELSE 0 END) AS VL_TOTAL,
+               SUM(CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='S' AND NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO) < TRUNC(SYSDATE) THEN C.SALDO_EM_ABERTO ELSE 0 END) AS VL_VENCIDO,
+               SUM(CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='S' AND NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO) < TRUNC(SYSDATE)
+                         AND TRUNC(SYSDATE)-TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) <= 30 THEN C.SALDO_EM_ABERTO ELSE 0 END) AS D1_30,
+               SUM(CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='S' AND TRUNC(SYSDATE)-TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) BETWEEN 31 AND 60 THEN C.SALDO_EM_ABERTO ELSE 0 END) AS D31_60,
+               SUM(CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='S' AND TRUNC(SYSDATE)-TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) BETWEEN 61 AND 90 THEN C.SALDO_EM_ABERTO ELSE 0 END) AS D61_90,
+               SUM(CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='S' AND TRUNC(SYSDATE)-TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) > 90 THEN C.SALDO_EM_ABERTO ELSE 0 END) AS D90P,
+               SUM(CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='N' THEN C.SALDO_EM_ABERTO ELSE 0 END) AS VL_NR
+          FROM MEGA.FIN_VW_CONTASPAGAR C
+         WHERE C.SALDO_EM_ABERTO > 0 AND C.AGN_IN_CODIGO NOT IN ${GRUPO}
+         GROUP BY C.FIL_IN_CODIGO ORDER BY VL_VENCIDO DESC`),
+      // top 10 credores por vencido real
+      megaQuery(`
+        SELECT * FROM (
+          SELECT S.AGN_IN_CODIGO AS AGN, ${NOME} AS FORN, S.SALDO_TOTAL, S.SALDO_VENCIDO, S.MAIOR_ATRASO_DIAS,
+                 S.VL_AVENCER_30, SC.SCORE, SC.CLASSE
+            FROM MEGA.CCS_TB_GFIN_FORN_SNAP S, MEGA.CCS_TB_GFIN_FORN_SCORE SC, MEGA.GLO_AGENTES G
+           WHERE SC.AGN_IN_CODIGO (+) = S.AGN_IN_CODIGO AND G.AGN_IN_CODIGO (+) = S.AGN_IN_CODIGO
+             AND ${SNAP_HOJE} AND S.CH_GRUPO = 'N' AND S.SALDO_VENCIDO > 0
+           ORDER BY S.SALDO_VENCIDO DESC
+        ) WHERE ROWNUM <= 10`),
+      // pagamentos por mes (12 meses, baixas BXCPA)
+      megaQuery(`
+        SELECT TO_CHAR(B.MOV_DT_DATADOCTO,'YYYY-MM') AS MES, COUNT(*) AS QT, SUM(B.MOV_RE_VALOR) AS VL
+          FROM MEGA.FIN_REFERENCIAFIN R, MEGA.FIN_MOVIMENTO B
+         WHERE R.REF_ST_TIPO = 'BXCPA' AND B.MOV_IN_NUMLANCTO = R.MOV_IN_NUMLANCTO
+           AND B.MOV_DT_DATADOCTO >= ADD_MONTHS(TRUNC(SYSDATE,'MM'), -11) AND B.MOV_DT_DATADOCTO < TRUNC(SYSDATE) + 1
+         GROUP BY TO_CHAR(B.MOV_DT_DATADOCTO,'YYYY-MM') ORDER BY 1`),
+      // comportamento agregado 12 m (do score)
+      megaQuery(`
+        SELECT SUM(VL_PAGO_12M) AS VL, SUM(QT_PAG_12M) AS QT,
+               SUM(NVL(ATRASO_MEDIO_12M,0) * NVL(QT_PAG_12M,0)) / NULLIF(SUM(QT_PAG_12M),0) AS ATRASO,
+               SUM(NVL(PCT_PRAZO_12M,0) * NVL(QT_PAG_12M,0)) / NULLIF(SUM(QT_PAG_12M),0) AS PCT
+          FROM MEGA.CCS_TB_GFIN_FORN_SCORE WHERE AGN_IN_CODIGO NOT IN ${GRUPO}`)
+    ]);
+
+    const k = kpiR[0] || {}, g = grupoR[0] || {}, rec = recR[0] || {}, pg = pagR[0] || {};
+    const vlTotal = num(k.VL_TOTAL), vlVenc = num(k.VL_VENCIDO);
+    const porClasse = {};
+    for (const r of classeR) porClasse[r.CLASSE] = { qt: num(r.QT), vl_total: num(r.VL_TOTAL), vl_vencido: num(r.VL_VENCIDO) };
+    const semanas = [];
+    for (let i = 0; i < 8; i++) {
+      const r = fcR.find(x => num(x.SEM) === i);
+      semanas.push({ semana: i + 1, vl: num(r?.VL), qt: num(r?.QT) });
+    }
+    const av7 = num(k.AV7), av30 = num(k.AV30);
+    return {
+      snap_dt: k.SNAP_DT || null,
+      kpi: {
+        qt_fornecedores: num(k.QT_FORN), qt_com_vencido: num(k.QT_COM_VENCIDO),
+        vl_total: vlTotal, vl_vencido: vlVenc, vl_avencer: num(k.VL_AVENCER),
+        pct_vencido: pct(vlVenc, vlTotal),
+        vl_semana: vlVenc + av7, av7, av30, av60: num(k.AV60), av90: num(k.AV90),
+        vl_nr: num(k.VL_NR), venc_nr: num(k.VENC_NR), qt_nr: num(k.QT_NR),
+        qt_prorrogados: num(k.QT_PRORROG),
+        score_medio: num(k.SCORE_MEDIO),
+        pago_12m: num(pg.VL), qt_pag_12m: num(pg.QT),
+        atraso_medio_12m: Math.round(num(pg.ATRASO) * 10) / 10,
+        pct_prazo_12m: Math.round(num(pg.PCT) * 1000) / 10
+      },
+      grupo: { qt: num(g.QT), vl_total: num(g.VL_TOTAL), vl_vencido: num(g.VL_VENCIDO), vl_nr: num(g.VL_NR) },
+      aging: { d1_30: num(k.D1_30), d31_60: num(k.D31_60), d61_90: num(k.D61_90), d91_180: num(k.D91_180), d180p: num(k.D180P) },
+      por_classe: porClasse,
+      evolucao: evolR.map(r => ({
+        data: r.DT, vl_total: num(r.VL_TOTAL), vl_vencido: num(r.VL_VENCIDO), vl_nr: num(r.VL_NR),
+        score_medio: num(r.SCORE_MEDIO), pct_vencido: pct(num(r.VL_VENCIDO), num(r.VL_TOTAL))
+      })),
+      forecast: { semanas },
+      caixa: {
+        desembolso_7: vlVenc + av7, recebimento_7: num(rec.J7),
+        desembolso_30: vlVenc + av30, recebimento_30: num(rec.J30),
+        gap_30: num(rec.J30) - (vlVenc + av30)
+      },
+      por_filial: filialR.map(r => ({
+        fil_id: num(r.FIL), qt_fornecedores: num(r.QT_FORN), vl_total: num(r.VL_TOTAL), vl_vencido: num(r.VL_VENCIDO),
+        pct_vencido: pct(num(r.VL_VENCIDO), num(r.VL_TOTAL)), vl_nr: num(r.VL_NR),
+        aging: { d1_30: num(r.D1_30), d31_60: num(r.D31_60), d61_90: num(r.D61_90), d90p: num(r.D90P) }
+      })),
+      top_credores: topR.map(r => ({
+        agn_id: num(r.AGN), fornecedor: r.FORN || `Fornecedor ${r.AGN}`,
+        vl_total: num(r.SALDO_TOTAL), vl_vencido: num(r.SALDO_VENCIDO), maior_atraso: num(r.MAIOR_ATRASO_DIAS),
+        av30: num(r.VL_AVENCER_30), score: r.SCORE != null ? num(r.SCORE) : null, classe: r.CLASSE || null
+      })),
+      pagamentos_mes: mesR.map(r => ({ mes: r.MES, qt: num(r.QT), vl: num(r.VL) }))
+    };
+  });
+
+  // Carteira de fornecedores -----------------------------------------------
+  app.get('/pagamentos/carteira', guard, async () => {
+    const rows = await megaQuery(`
+      SELECT SC.AGN_IN_CODIGO AS AGN, ${NOME} AS FORN,
+             SC.SCORE, SC.CLASSE, SC.C_DEPENDENCIA, SC.C_EXPOSICAO, SC.C_COMPORTAMENTO, SC.C_CONDICOES, SC.C_CADASTRO,
+             SC.VL_PAGO_12M, SC.QT_PAG_12M, SC.ATRASO_MEDIO_12M, SC.PCT_PRAZO_12M, SC.SHARE_12M,
+             TO_CHAR(SC.DT_CALCULO,'YYYY-MM-DD HH24:MI') AS DT_CALCULO,
+             S.SALDO_TOTAL, S.SALDO_VENCIDO, S.SALDO_AVENCER, S.QT_TIT_TOTAL, S.QT_TIT_VENCIDOS, S.MAIOR_ATRASO_DIAS,
+             S.VL_AVENCER_7, S.VL_AVENCER_30, S.VL_D180P, S.SALDO_NR, S.QT_NR, S.QT_PRORROGADOS,
+             NVL(S.CH_GRUPO, CASE WHEN SC.AGN_IN_CODIGO IN ${GRUPO} THEN 'S' ELSE 'N' END) AS CH_GRUPO
+        FROM MEGA.CCS_TB_GFIN_FORN_SCORE SC,
+             (SELECT * FROM MEGA.CCS_TB_GFIN_FORN_SNAP WHERE SNAP_DT = (SELECT MAX(SNAP_DT) FROM MEGA.CCS_TB_GFIN_FORN_SNAP)) S,
+             MEGA.GLO_AGENTES G
+       WHERE S.AGN_IN_CODIGO (+) = SC.AGN_IN_CODIGO
+         AND G.AGN_IN_CODIGO (+) = SC.AGN_IN_CODIGO
+       ORDER BY SC.SCORE DESC`);
+    const fornecedores = rows.map(r => ({
+      agn_id: num(r.AGN), fornecedor: r.FORN || `Fornecedor ${r.AGN}`,
+      score: r.SCORE != null ? num(r.SCORE) : null, classe: r.CLASSE || null,
+      componentes: { dependencia: num(r.C_DEPENDENCIA), exposicao: num(r.C_EXPOSICAO), comportamento: num(r.C_COMPORTAMENTO),
+                     condicoes: num(r.C_CONDICOES), cadastro: num(r.C_CADASTRO) },
+      saldo_total: num(r.SALDO_TOTAL), saldo_vencido: num(r.SALDO_VENCIDO), saldo_avencer: num(r.SALDO_AVENCER),
+      qt_tit_total: num(r.QT_TIT_TOTAL), qt_tit_vencidos: num(r.QT_TIT_VENCIDOS), maior_atraso_dias: num(r.MAIOR_ATRASO_DIAS),
+      av7: num(r.VL_AVENCER_7), av30: num(r.VL_AVENCER_30), vl_180p: num(r.VL_D180P),
+      saldo_nr: num(r.SALDO_NR), qt_nr: num(r.QT_NR), qt_prorrogados: num(r.QT_PRORROGADOS),
+      grupo: r.CH_GRUPO === 'S',
+      pago_12m: num(r.VL_PAGO_12M), qt_pag_12m: num(r.QT_PAG_12M),
+      atraso_medio_12m: Math.round(num(r.ATRASO_MEDIO_12M) * 10) / 10,
+      pct_prazo_12m: Math.round(num(r.PCT_PRAZO_12M) * 1000) / 10,
+      share_12m: Math.round(num(r.SHARE_12M) * 10000) / 100,
+      dt_calculo: r.DT_CALCULO || null
+    }));
+    const terc = fornecedores.filter(f => !f.grupo && f.saldo_total > 0);
+    const porClasse = {};
+    for (const f of terc) { const c = f.classe || '?'; porClasse[c] = porClasse[c] || { qt: 0, vl_vencido: 0, vl_total: 0 }; porClasse[c].qt++; porClasse[c].vl_vencido += f.saldo_vencido; porClasse[c].vl_total += f.saldo_total; }
+    return {
+      total: fornecedores.length,
+      kpi: {
+        qt_fornecedores: terc.length,
+        vl_total: terc.reduce((s, f) => s + f.saldo_total, 0),
+        vl_vencido: terc.reduce((s, f) => s + f.saldo_vencido, 0),
+        score_medio: terc.length ? Math.round(terc.reduce((s, f) => s + (f.score || 0), 0) / terc.length) : 0,
+        por_classe: porClasse
+      },
+      fornecedores
+    };
+  });
+
+  // Ficha do fornecedor ----------------------------------------------------
+  app.get('/pagamentos/fornecedor/:agn', guard, async (req) => {
+    const agn = parseInt(req.params.agn, 10);
+    if (!agn) { const e = new Error('agn invalido'); e.statusCode = 400; throw e; }
+    const [scoreR, cartR, serieR, titR, pagR, pagMesR, adtR] = await Promise.all([
+      megaQuery(`
+        SELECT SC.*, ${NOME} AS FORN, G.AGN_ST_FANTASIA, TO_CHAR(SC.DT_CALCULO,'YYYY-MM-DD HH24:MI') AS DT_CALC
+          FROM MEGA.CCS_TB_GFIN_FORN_SCORE SC, MEGA.GLO_AGENTES G
+         WHERE SC.AGN_IN_CODIGO = ${agn} AND G.AGN_IN_CODIGO (+) = SC.AGN_IN_CODIGO`),
+      // carteira AO VIVO (mesma regra da fotografia)
+      megaQuery(`
+        SELECT SUM(CASE WHEN REC='S' THEN S ELSE 0 END) AS SALDO_TOTAL,
+               SUM(CASE WHEN REC='S' AND DV <  TRUNC(SYSDATE) THEN S ELSE 0 END) AS SALDO_VENCIDO,
+               SUM(CASE WHEN REC='S' AND DV >= TRUNC(SYSDATE) THEN S ELSE 0 END) AS SALDO_AVENCER,
+               SUM(CASE WHEN REC='S' THEN 1 ELSE 0 END) AS QT_TIT, SUM(CASE WHEN REC='S' AND DV < TRUNC(SYSDATE) THEN 1 ELSE 0 END) AS QT_VENC,
+               NVL(MAX(CASE WHEN REC='S' AND DV < TRUNC(SYSDATE) THEN TRUNC(SYSDATE) - DV END),0) AS MAIOR_ATRASO,
+               SUM(CASE WHEN REC='S' AND DV < TRUNC(SYSDATE) AND TRUNC(SYSDATE)-DV <= 30 THEN S ELSE 0 END) AS D1_30,
+               SUM(CASE WHEN REC='S' AND TRUNC(SYSDATE)-DV BETWEEN 31 AND 60 THEN S ELSE 0 END) AS D31_60,
+               SUM(CASE WHEN REC='S' AND TRUNC(SYSDATE)-DV BETWEEN 61 AND 90 THEN S ELSE 0 END) AS D61_90,
+               SUM(CASE WHEN REC='S' AND TRUNC(SYSDATE)-DV BETWEEN 91 AND 180 THEN S ELSE 0 END) AS D91_180,
+               SUM(CASE WHEN REC='S' AND TRUNC(SYSDATE)-DV > 180 THEN S ELSE 0 END) AS D180P,
+               SUM(CASE WHEN REC='S' AND DV >= TRUNC(SYSDATE) AND DV < TRUNC(SYSDATE)+30 THEN S ELSE 0 END) AS AV30,
+               SUM(CASE WHEN REC='N' THEN S ELSE 0 END) AS SALDO_NR, SUM(CASE WHEN REC='N' THEN 1 ELSE 0 END) AS QT_NR
+          FROM (SELECT NVL(C.MOV_BO_TITRECONHECIDO,'N') REC, TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) DV, C.SALDO_EM_ABERTO S
+                  FROM MEGA.FIN_VW_CONTASPAGAR C WHERE C.AGN_IN_CODIGO = ${agn} AND C.SALDO_EM_ABERTO > 0)`),
+      megaQuery(`
+        SELECT TO_CHAR(SNAP_DT,'YYYY-MM-DD') AS DT, SALDO_TOTAL, SALDO_VENCIDO, SCORE
+          FROM MEGA.CCS_TB_GFIN_FORN_SNAP WHERE AGN_IN_CODIGO = ${agn} AND SNAP_DT >= TRUNC(SYSDATE) - 90 ORDER BY SNAP_DT`),
+      megaQuery(`
+        SELECT C.MOV_IN_NUMLANCTO AS LANCTO, C.MOV_ST_DOCUMENTO AS DOC, C.MOV_ST_PARCELA AS PARC, C.TPD_ST_CODIGO AS TPD, C.FIL_IN_CODIGO AS FIL,
+               TO_CHAR(C.MOV_DT_VENCTO,'YYYY-MM-DD') AS VENCTO, TO_CHAR(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO),'YYYY-MM-DD') AS PRORROGADO,
+               C.MOV_RE_VALOR AS VALOR, C.SALDO_EM_ABERTO AS SALDO,
+               TRUNC(SYSDATE) - TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) AS DIAS,
+               NVL(C.MOV_BO_TITRECONHECIDO,'N') AS REC, SUBSTR(NVL(C.MOV_ST_COMPLHIST,''),1,60) AS HIST
+          FROM MEGA.FIN_VW_CONTASPAGAR C
+         WHERE C.AGN_IN_CODIGO = ${agn} AND C.SALDO_EM_ABERTO > 0
+         ORDER BY NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)`),
+      megaQuery(`
+        SELECT * FROM (
+          SELECT TO_CHAR(B.MOV_DT_DATADOCTO,'YYYY-MM-DD') AS DT, B.MOV_RE_VALOR AS VALOR, T.MOV_ST_DOCUMENTO AS DOC, T.MOV_ST_PARCELA AS PARC,
+                 TO_CHAR(NVL(T.MOV_DT_PRORROGADO,T.MOV_DT_VENCTO),'YYYY-MM-DD') AS VENCTO,
+                 TRUNC(B.MOV_DT_DATADOCTO) - TRUNC(NVL(T.MOV_DT_PRORROGADO,T.MOV_DT_VENCTO)) AS ATRASO,
+                 SUBSTR(NVL(B.MOV_ST_COMPLHIST,''),1,50) AS HIST
+            FROM MEGA.FIN_REFERENCIAFIN R, MEGA.FIN_MOVIMENTO B, MEGA.FIN_MOVIMENTO T
+           WHERE R.REF_ST_TIPO = 'BXCPA' AND B.MOV_IN_NUMLANCTO = R.MOV_IN_NUMLANCTO AND T.MOV_IN_NUMLANCTO = R.REF_MOV_IN_NUMLANCTO
+             AND T.AGN_IN_CODIGO = ${agn} AND B.MOV_DT_DATADOCTO >= ADD_MONTHS(TRUNC(SYSDATE), -12)
+           ORDER BY B.MOV_DT_DATADOCTO DESC
+        ) WHERE ROWNUM <= 25`),
+      megaQuery(`
+        SELECT TO_CHAR(B.MOV_DT_DATADOCTO,'YYYY-MM') AS MES, COUNT(*) AS QT, SUM(B.MOV_RE_VALOR) AS VL
+          FROM MEGA.FIN_REFERENCIAFIN R, MEGA.FIN_MOVIMENTO B, MEGA.FIN_MOVIMENTO T
+         WHERE R.REF_ST_TIPO = 'BXCPA' AND B.MOV_IN_NUMLANCTO = R.MOV_IN_NUMLANCTO AND T.MOV_IN_NUMLANCTO = R.REF_MOV_IN_NUMLANCTO
+           AND T.AGN_IN_CODIGO = ${agn} AND B.MOV_DT_DATADOCTO >= ADD_MONTHS(TRUNC(SYSDATE,'MM'), -11)
+         GROUP BY TO_CHAR(B.MOV_DT_DATADOCTO,'YYYY-MM') ORDER BY 1`),
+      megaQuery(`
+        SELECT COUNT(*) AS QT, NVL(SUM(SALDO),0) AS VL FROM MEGA.FIN_VW_ADIANTAMENTO
+         WHERE AGN_IN_CODIGO = ${agn} AND AGN_TAU_ST_CODIGO = 'F' AND SALDO > 0`)
+    ]);
+    if (!scoreR.length) { const e = new Error('fornecedor sem score'); e.statusCode = 404; throw e; }
+    const s = scoreR[0], c = cartR[0] || {}, ad = adtR[0] || {};
+    return {
+      agn_id: agn, fornecedor: s.FORN || `Fornecedor ${agn}`, fantasia: s.AGN_ST_FANTASIA || '',
+      grupo: false,
+      score: s.SCORE != null ? num(s.SCORE) : null, classe: s.CLASSE || null, dt_calculo: s.DT_CALC || null,
+      componentes: { dependencia: num(s.C_DEPENDENCIA), exposicao: num(s.C_EXPOSICAO), comportamento: num(s.C_COMPORTAMENTO),
+                     condicoes: num(s.C_CONDICOES), cadastro: num(s.C_CADASTRO) },
+      pagamentos: {
+        vl_12m: num(s.VL_PAGO_12M), qt_12m: num(s.QT_PAG_12M),
+        atraso_medio: Math.round(num(s.ATRASO_MEDIO_12M) * 10) / 10,
+        pct_prazo: Math.round(num(s.PCT_PRAZO_12M) * 1000) / 10,
+        share: Math.round(num(s.SHARE_12M) * 10000) / 100,
+        por_mes: pagMesR.map(r => ({ mes: r.MES, qt: num(r.QT), vl: num(r.VL) })),
+        ultimos: pagR.map(r => ({ data: r.DT, valor: num(r.VALOR), documento: r.DOC, parcela: r.PARC, vencto: r.VENCTO, atraso: num(r.ATRASO), hist: r.HIST || '' }))
+      },
+      carteira: {
+        saldo_total: num(c.SALDO_TOTAL), saldo_vencido: num(c.SALDO_VENCIDO), saldo_avencer: num(c.SALDO_AVENCER),
+        qt_tit: num(c.QT_TIT), qt_vencidos: num(c.QT_VENC), maior_atraso: num(c.MAIOR_ATRASO), av30: num(c.AV30),
+        aging: { d1_30: num(c.D1_30), d31_60: num(c.D31_60), d61_90: num(c.D61_90), d91_180: num(c.D91_180), d180p: num(c.D180P) },
+        saldo_nr: num(c.SALDO_NR), qt_nr: num(c.QT_NR)
+      },
+      creditos: { qt: num(ad.QT), vl: num(ad.VL) },
+      tendencia: serieR.map(r => ({ data: r.DT, saldo_total: num(r.SALDO_TOTAL), saldo_vencido: num(r.SALDO_VENCIDO), score: r.SCORE != null ? num(r.SCORE) : null })),
+      titulos: titR.map(r => ({
+        lancto: num(r.LANCTO), documento: r.DOC, parcela: r.PARC, tipo: r.TPD, fil_id: num(r.FIL), vencto: r.VENCTO, prorrogado: r.PRORROGADO,
+        valor: num(r.VALOR), saldo: num(r.SALDO), dias_atraso: num(r.DIAS), reconhecido: r.REC === 'S', hist: r.HIST || ''
+      }))
+    };
+  });
+
+  // Parametros --------------------------------------------------------------
+  app.get('/pagamentos/parametros', { preHandler: [app.authenticate, adminOnly] }, async () => {
+    const rows = await megaQuery(`SELECT PARAM_ST_CHAVE, PARAM_RE_VALOR, PARAM_ST_DESCRICAO FROM MEGA.CCS_TB_GFIN_FORN_PARAM ORDER BY PARAM_ST_CHAVE`);
+    return rows.map(r => ({ chave: r.PARAM_ST_CHAVE, valor: Number(r.PARAM_RE_VALOR), descricao: r.PARAM_ST_DESCRICAO || '' }));
+  });
+  app.put('/pagamentos/parametros', {
+    preHandler: [app.authenticate, adminOnly],
+    schema: { body: { type: 'object', required: ['parametros'], properties: { parametros: { type: 'array', items: {
+      type: 'object', required: ['chave', 'valor'], properties: { chave: { type: 'string' }, valor: { type: 'number' } } } } } } }
+  }, async (req) => {
+    const cat = await megaQuery(`SELECT PARAM_ST_CHAVE FROM MEGA.CCS_TB_GFIN_FORN_PARAM`);
+    const validas = new Set(cat.map(r => r.PARAM_ST_CHAVE));
+    const ups = req.body.parametros.filter(p => validas.has(p.chave))
+      .map(p => `  UPDATE MEGA.CCS_TB_GFIN_FORN_PARAM SET PARAM_RE_VALOR = ${Number(p.valor)} WHERE PARAM_ST_CHAVE = '${String(p.chave).replace(/'/g, "''")}';`);
+    if (ups.length) await megaExec(`BEGIN\n${ups.join('\n')}\n  MEGA.CCS_P_GFIN_FORN_CALC;\n  COMMIT;\nEND;`);
+    return { ok: true, atualizados: ups.length };
+  });
+}

@@ -167,6 +167,12 @@ export const api = {
     req('/credito/parametros', { method: 'PUT', body: JSON.stringify({ parametros }) }),
   creditoExemplo:    ()    => req('/credito/exemplo'),
   creditoPainel:     ()    => req('/credito/painel'),
+  // [04/12/2026 - Alexandre Carvalho] inteligencia de pagamentos (contas a pagar)
+  pagPainel:     ()    => req('/pagamentos/painel'),
+  pagCarteira:   ()    => req('/pagamentos/carteira'),
+  pagFornecedor: (agn) => req(`/pagamentos/fornecedor/${agn}`),
+  pagParametros: ()    => req('/pagamentos/parametros'),
+  pagSalvarParametros: (parametros) => req('/pagamentos/parametros', { method: 'PUT', body: JSON.stringify({ parametros }) }),
 
   // [10/07/2026 - Alexandre Carvalho] liberacao de data de baixa
   liberacaoBaixaTitulos: () => req('/liberacao-baixa/titulos'),

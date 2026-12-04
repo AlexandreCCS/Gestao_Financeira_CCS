@@ -3,8 +3,8 @@
 // cada componente na tela a partir dos dados brutos e dos parametros vigentes, igual a Ajuda do credito.
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, RefreshCw } from 'lucide-react';
-import { api } from '../../api/client';
+import { ArrowLeft, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { api, getSession } from '../../api/client';
 import { ClasseBadge } from '../credito/CarteiraCredito.jsx';
 
 const fmt  = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -14,6 +14,7 @@ const least1 = v => Math.min(1, Number(v || 0));
 
 export default function AjudaPagamentos() {
   const nav = useNavigate();
+  const isAdmin = getSession()?.user?.perm === 'A';
   const [ex, setEx] = useState(null); const [busy, setBusy] = useState(false); const [erro, setErro] = useState('');
   async function sortear() { setBusy(true); setErro(''); try { setEx(await api.pagExemplo()); } catch (e) { setErro(e.message || 'Erro'); } finally { setBusy(false); } }
   useEffect(() => { sortear(); }, []);
@@ -40,8 +41,9 @@ export default function AjudaPagamentos() {
     <div className="p-6 space-y-5 max-w-4xl mx-auto">
       <div className="flex items-center gap-3">
         <button className="btn-ghost" onClick={() => nav(-1)}><ArrowLeft size={16} /></button>
-        <div><h1 className="text-xl font-bold text-prim-400">Como funciona o score de fornecedor</h1>
+        <div className="flex-1"><h1 className="text-xl font-bold text-prim-400">Como funciona o score de fornecedor</h1>
           <p className="text-sm text-gray-400">0 a 1000. Quanto maior, mais atenção o fornecedor pede: a Quality depende dele, deve muito a ele, costuma atrasá-lo, custa caro atrasar ou o cadastro inspira cuidado. Não é risco de calote.</p></div>
+        {isAdmin && <button className="btn-ghost" onClick={() => nav('/pagamentos/parametros')} title="Pesos, faixas e normalizações usados neste cálculo"><SlidersHorizontal size={16} /> Parâmetros do Score</button>}
       </div>
 
       <div className="card p-4 space-y-3 text-sm text-gray-300">

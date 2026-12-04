@@ -932,7 +932,7 @@ export async function executarBaixa(item, ctx) {
   const token = crypto.randomUUID();
   const tits = item.titulos.map(t => `${num(t.seq)}:${num(t.lancto)}:${f2(t.valor)}:${f2(t.juros)}:${f2(t.multa)}:${f2(t.desconto)}`).join(';');
   const cbas = item.cbas.map(Number).join(',');
-  const plsql = `BEGIN MEGA.CCS_P_GFIN_BXC('${token}', '${item.tipo}', ${num(item.org)}, ${num(item.conta)}, ${dt(item.data)}, '${ascii(item.tpd_fin, 10)}', '${ascii(item.doc_fin, 30)}', '${ascii(item.hist, 400)}', ${ctx.usu}, '${ascii(ctx.login, 60)}', '${tits}', '${cbas}', '${ctx.origem}', '${ascii(item.arquivo, 120)}', ${item.comp_id ? num(item.comp_id) : 'NULL'}, '${ctx.simular ? 'S' : 'N'}'${item.desc_acao || item.movs_conc?.length || item.sem_extrato ? `, ${item.desc_acao ? num(item.desc_acao) : 'NULL'}, ${item.movs_conc?.length ? `'${item.movs_conc.map(m => `${num(m.seq)}:${num(m.lancto)}`).join(',')}'` : 'NULL'}, '${item.sem_extrato ? 'S' : 'N'}'` : ''}); END;`;
+  const plsql = `BEGIN MEGA.CCS_P_GFIN_BXC('${token}', '${item.tipo}', ${num(item.org)}, ${num(item.conta)}, ${dt(item.data)}, '${ascii(item.tpd_fin, 10)}', '${ascii(item.doc_fin, 30)}', '${ascii(item.hist, 400)}', ${ctx.usu}, '${ascii(ctx.login, 60)}', '${tits}', '${cbas}', '${ctx.origem}', '${ascii(item.arquivo, 120)}', ${item.comp_id ? num(item.comp_id) : 'NULL'}, '${ctx.simular ? 'S' : 'N'}'${item.desc_acao || item.movs_conc?.length || item.sem_extrato || item.adto_valor ? `, ${item.desc_acao ? num(item.desc_acao) : 'NULL'}, ${item.movs_conc?.length ? `'${item.movs_conc.map(m => `${num(m.seq)}:${num(m.lancto)}`).join(',')}'` : 'NULL'}, '${item.sem_extrato ? 'S' : 'N'}'` : ''}${item.adto_valor ? `, ${num(item.adto_agn)}, ${f2(item.adto_valor)}` : ''}); END;`;   // [04/12/2026] diferenca como adiantamento (sql/60)
   try {
     await megaExec(plsql);
     return (await lerLogPorToken(token)) || { status: 'X', mensagem: 'O Mega nao devolveu o resultado desta baixa. Confira os titulos antes de tentar de novo.' };
@@ -983,7 +983,7 @@ async function executarLanc(item, ctx) {
   const token = crypto.randomUUID();
   const n = v => (v == null || v === '' ? 'NULL' : num(v));
   try {
-    await megaExec(`BEGIN MEGA.CCS_P_GFIN_BXC_LANC('${token}', ${num(item.org)}, ${num(item.cba)}, '${item.tipo}', ${n(item.agn)}, ${n(item.cba2)}, ${n(item.classe)}, ${n(item.ccusto)}, ${ctx.usu}, '${ascii(ctx.login, 60)}', ${item.hist ? `'${ascii(item.hist, 400)}'` : 'NULL'}, '${ctx.origem}', '${ctx.simular ? 'S' : 'N'}', ${n(item.fil)}, ${n(item.fil2)}); END;`);   // [03/11/2026] filiais escolhidas (vazio = padrao)
+    await megaExec(`BEGIN MEGA.CCS_P_GFIN_BXC_LANC('${token}', ${num(item.org)}, ${num(item.cba)}, '${item.tipo}', ${n(item.agn)}, ${n(item.cba2)}, ${n(item.classe)}, ${n(item.ccusto)}, ${ctx.usu}, '${ascii(ctx.login, 60)}', ${item.hist ? `'${ascii(item.hist, 400)}'` : 'NULL'}, '${ctx.origem}', '${ctx.simular ? 'S' : 'N'}', ${n(item.fil)}, ${n(item.fil2)}${item.valor ? `, ${f2(item.valor)}, '${item.movs_conc.map(m => `${num(m.seq)}:${num(m.lancto)}`).join(',')}'` : ''}); END;`);   // [03/11/2026] filiais escolhidas (vazio = padrao) | [04/12/2026] diferenca (sql/60)
     return (await lerLogPorToken(token)) || { status: 'X', mensagem: 'O Mega nao devolveu o resultado deste lancamento.' };
   } catch (e) { return (await lerLogPorToken(token).catch(() => null)) || falhaComunicacao(e, 'o lancamento'); }
 }
@@ -1189,6 +1189,7 @@ export default async function baixarConciliarRoutes(app) {
       itens: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object', required: ['tipo', 'cbas', 'titulos', 'data'], properties: {
         ref: { type: 'string', maxLength: 40 }, tipo: { type: 'string', enum: ['P', 'R'] }, conta: { type: 'integer' }, org: { type: 'integer' }, data: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
         tpd_fin: { type: 'string', maxLength: 10 }, doc_fin: { type: 'string', maxLength: 30 }, hist: { type: 'string', maxLength: 400 }, comp_id: { type: 'integer' },
+        adto_agn: { type: 'integer', minimum: 1 }, adto_valor: { type: 'number', exclusiveMinimum: 0 },   // [04/12/2026] "Lancar Diferenca Adto" (sql/60)
         cbas: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'integer', minimum: 1 } },
         titulos: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', required: ['seq', 'lancto', 'valor'], properties: {   // [12/11/2026] 30 -> 100, igual a CCS_P_GFIN_BXC_X
           seq: { type: 'integer' }, lancto: { type: 'integer' }, valor: { type: 'number' }, juros: { type: 'number' }, multa: { type: 'number' }, desconto: { type: 'number' }, ped_id: { type: 'integer' } } } } } } } } } }
@@ -1203,7 +1204,10 @@ export default async function baixarConciliarRoutes(app) {
         const titulos = it.titulos.map(t => ({ seq: num(t.seq), lancto: num(t.lancto), valor: r2(t.valor), juros: r2(t.juros), multa: r2(it.tipo === 'P' ? 0 : t.multa), desconto: r2(t.desconto), ped_id: t.ped_id ? num(t.ped_id) : null }));
         if (it.tipo === 'P') titulos.forEach((t, i) => { t.juros = r2(t.juros + r2(it.titulos[i].multa || 0)); });  // pagar: multa vira juros
         // encargos: o que o usuario mandou x o que a regra do titulo calcula hoje
-        const conf = await esperadoDosTitulos(it.tipo, titulos, li.valor, it.data, P);
+        // [04/12/2026] "Lancar Diferenca Adto": a sobra do banco vira adiantamento de cliente (sql/60), nao juros: os encargos sao conferidos contra banco - adiantamento
+        const adto = it.adto_valor ? r2(it.adto_valor) : 0;
+        if (adto && (it.tipo !== 'R' || !it.adto_agn)) throw Object.assign(new Error('Diferenca como adiantamento so no contas a receber e com o cliente informado.'), { statusCode: 400 });
+        const conf = await esperadoDosTitulos(it.tipo, titulos, r2(li.valor - adto), it.data, P);
         // [10/11/2026 - Alexandre Carvalho] titulo com pedido de liberacao: confere o pedido SEMPRE (antes so quando os encargos
         // diferiam da regra — juros 0 enviado com um pedido de juros 99,56 passava e o pedido era consumido sem o juros).
         for (const t of conf) {
@@ -1219,7 +1223,7 @@ export default async function baixarConciliarRoutes(app) {
           throw Object.assign(new Error(`Titulo ${t.lancto}: encargos diferentes da regra. Peca a liberacao de encargos antes de baixar.`), { statusCode: 409 });
         }
         if (P.exigeComprov && !simular && li.valor >= P.comprovAcima && ['PIX', 'DOCTEDP', 'DOCTEDR'].includes(it.tpd_fin) && !it.comp_id) throw Object.assign(new Error('Comprovante obrigatorio para PIX/TED deste valor.'), { statusCode: 409 });
-        r = await executarBaixa({ tipo: it.tipo, org: li.org, conta: li.conta, data: it.data, tpd_fin: it.tpd_fin || (it.tipo === 'P' ? 'PGTOM' : 'DEPR'), doc_fin: it.doc_fin || `EXT${it.cbas[0]}`, hist: it.hist || '', cbas: it.cbas, titulos, arquivo: req.body.arquivo || '', comp_id: it.comp_id }, ctx);
+        r = await executarBaixa({ tipo: it.tipo, org: li.org, conta: li.conta, data: it.data, tpd_fin: it.tpd_fin || (it.tipo === 'P' ? 'PGTOM' : 'DEPR'), doc_fin: it.doc_fin || `EXT${it.cbas[0]}`, hist: it.hist || '', cbas: it.cbas, titulos, arquivo: req.body.arquivo || '', comp_id: it.comp_id, adto_agn: adto ? num(it.adto_agn) : null, adto_valor: adto || null }, ctx);
         if (r.status === 'B') {
           for (const t of titulos.filter(x => x.ped_id)) await megaExec(`BEGIN UPDATE MEGA.CCS_TB_GFIN_BXC_PEDIDO SET PED_CH_STATUS = 'U', LOG_IN_CODIGO = ${r.log_id} WHERE PED_IN_CODIGO = ${t.ped_id} AND PED_CH_STATUS = 'L'; COMMIT; END;`).catch(() => {});
           if (it.comp_id) await megaExec(`BEGIN UPDATE MEGA.CCS_TB_GFIN_BXC_COMPROV SET LOG_IN_CODIGO = ${r.log_id} WHERE COMP_IN_CODIGO = ${num(it.comp_id)}; COMMIT; END;`).catch(() => {});
@@ -1314,12 +1318,16 @@ export default async function baixarConciliarRoutes(app) {
       itens: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', required: ['cba', 'tipo', 'agn'], properties: { ref: { type: 'string', maxLength: 40 }, cba: { type: 'integer', minimum: 1 },
         tipo: { type: 'string', enum: ['ADCLI', 'ADFOR', 'TRANSF', 'ADCLIIND', 'RECDESP'] }, agn: { type: 'integer', minimum: 1 }, cba2: { anyOf: [{ type: 'integer', minimum: 1 }, { type: 'null' }] },
         classe: { anyOf: [{ type: 'integer', minimum: 1 }, { type: 'null' }] }, ccusto: { anyOf: [{ type: 'integer', minimum: 1 }, { type: 'null' }] }, hist: { type: 'string', maxLength: 400 },
-        fil: { anyOf: [{ type: 'integer', minimum: 1 }, { type: 'null' }] }, fil2: { anyOf: [{ type: 'integer', minimum: 1 }, { type: 'null' }] } } } } } } }
+        fil: { anyOf: [{ type: 'integer', minimum: 1 }, { type: 'null' }] }, fil2: { anyOf: [{ type: 'integer', minimum: 1 }, { type: 'null' }] },
+        // [04/12/2026] "Lancar Diferenca Adto" na conta de loja (sql/60): adiantamento so da diferenca, conciliado junto com os lancamentos marcados
+        valor: { type: 'number', exclusiveMinimum: 0 }, movs_conc: { type: 'array', maxItems: 100, items: { type: 'object', required: ['seq', 'lancto'], properties: { seq: { type: 'integer' }, lancto: { type: 'integer' } } } } } } } } } }
   }, async (req) => {
     const ctx = ctxDe(req, req.body.simular === true), resultados = [];
     for (const it of req.body.itens) {
       let r;
-      try { const li = await orgDasLinhas([it.cba]); r = await executarLanc({ ...it, org: li.org }, ctx); }
+      try {
+        if (it.valor && (it.tipo !== 'ADCLI' || !it.movs_conc?.length)) throw Object.assign(new Error('Diferenca so como adiantamento de cliente e com os lancamentos marcados.'), { statusCode: 400 });
+        const li = await orgDasLinhas([it.cba]); r = await executarLanc({ ...it, org: li.org }, ctx); }
       catch (e) { r = { status: 'X', mensagem: String(e.message || e).slice(0, 300) }; }
       req.log.info({ gfin: 'bxc_lancar', usu: ctx.usu, ref: it.ref, tipo: it.tipo, status: r.status, msg: r.mensagem }, 'lancamento pelo extrato');
       resultados.push({ ref: it.ref || '', ...r });

@@ -5,7 +5,8 @@ import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Gauge, Wallet, Clock, Coins, AlertTriangle } from 'lucide-react';
 import { api } from '../../api/client';
-import { ClasseBadge, ScoreBar } from '../credito/CarteiraCredito.jsx';
+import { ClasseBadge } from '../credito/CarteiraCredito.jsx';
+import { ScoreBarPag } from './CarteiraFornecedores.jsx';
 
 const fmt  = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN = v => Number(v || 0).toLocaleString('pt-BR');
@@ -16,9 +17,10 @@ const COMP = [
   ['dependencia', 'Dependência de suprimento', 'participação do fornecedor nos pagamentos de 12 meses'],
   ['exposicao', 'Exposição financeira', 'saldo em aberto frente às compras mensais e parcela vencida, pesada pelo tamanho do saldo'],
   ['comportamento', 'Comportamento da Quality com ele', 'atraso médio e fração paga fora do prazo nos últimos 12 meses'],
-  ['condicoes', 'Condições comerciais', 'neutro (0,5) até a fase 2'],
-  ['cadastro', 'Sinais cadastrais e fiscais', 'neutro (0,5) até a fase 2']
+  ['condicoes', 'Condições comerciais', 'juros e multa pagos, descontos obtidos e prazo negociado curto'],
+  ['cadastro', 'Sinais cadastrais e fiscais', 'CNPJ não consistente no cadastro, títulos não reconhecidos e cadastro sem atualização']
 ];
+const SIT_PED = { PB: 'atendido', PA: 'aberto/aprovado', AA: 'em aprovação', PC: 'cancelado', PR: 'reprovado', PE: 'encerrado' };
 
 export default function FichaFornecedor() {
   const { agn } = useParams();
@@ -53,7 +55,7 @@ export default function FichaFornecedor() {
       <div className="grid md:grid-cols-2 gap-5">
         <div className="card p-4">
           <div className="text-sm font-semibold text-prim-400 mb-3">Componentes do score</div>
-          <div className="mb-3"><ScoreBar score={f.score} /></div>
+          <div className="mb-3"><ScoreBarPag score={f.score} /></div>
           <div className="space-y-2">
             {COMP.map(([k, l, d]) => (
               <div key={k}>
@@ -104,6 +106,61 @@ export default function FichaFornecedor() {
                 <tr key={t.data} className="border-t border-ink-700"><td className="p-1 text-gray-400">{dBR(t.data)}</td><td className="p-1 text-right font-mono text-gray-300">{fmt(t.saldo_total)}</td><td className="p-1 text-right font-mono text-rose-300">{fmt(t.saldo_vencido)}</td><td className="p-1 text-right font-mono text-gray-400">{t.score ?? '—'}</td></tr>))}</tbody></table>}
         </div>
       </div>
+
+      {/* [04/12/2026] fase 2: compras, condicoes e cadastro */}
+      <div className="grid md:grid-cols-3 gap-5">
+        <div className="card p-4">
+          <div className="text-sm font-semibold text-prim-400 mb-2">Compras (12 meses)</div>
+          <div className="text-xl font-bold font-mono text-gray-200">{fmt(f.compras.vl_12m)}</div>
+          <div className="text-xs text-gray-400 mt-1">{fmtN(f.compras.qt_ped_12m)} pedido(s) · {f.compras.share}% das compras da Quality · {fmtN(f.compras.qt_itens_12m)} item(ns)</div>
+          <div className={`text-xs mt-2 ${f.compras.qt_itens_excl > 0 ? 'text-rose-300' : 'text-gray-500'}`}>
+            {f.compras.qt_itens_excl > 0 ? `${fmtN(f.compras.qt_itens_excl)} item(ns) sem fornecedor alternativo nos últimos 24 meses` : 'todos os itens têm fornecedor alternativo'}
+            {f.compras.media_alt != null && ` · média de ${f.compras.media_alt} alternativo(s) por item`}
+          </div>
+        </div>
+        <div className="card p-4">
+          <div className="text-sm font-semibold text-prim-400 mb-2">Condições comerciais (12 meses)</div>
+          <div className="grid grid-cols-3 gap-2 text-center">
+            {[['Juros/multa pagos', fmt(f.condicoes.juros_12m), `${f.condicoes.pct_juros}% do pago`], ['Descontos obtidos', fmt(f.condicoes.desc_12m), `${f.condicoes.pct_desc}% do pago`], ['Prazo negociado', f.condicoes.prazo_neg != null ? `${f.condicoes.prazo_neg} d` : '—', 'vencto − emissão']].map(([l, v, sub]) => (
+              <div key={l} className="bg-ink-900 rounded p-2"><div className="text-[11px] text-gray-500">{l}</div><div className="text-sm font-bold font-mono text-gray-200">{v}</div><div className="text-[10px] text-gray-600">{sub}</div></div>
+            ))}
+          </div>
+        </div>
+        <div className="card p-4">
+          <div className="text-sm font-semibold text-prim-400 mb-2">Cadastro</div>
+          <div className="text-xs space-y-1 text-gray-300">
+            <div>CNPJ/CPF: <span className="font-mono">{f.cadastro.cnpj || '—'}</span> · {f.cadastro.tipo_pessoa === 'J' ? 'pessoa jurídica' : f.cadastro.tipo_pessoa === 'F' ? 'pessoa física' : ''} {f.cadastro.uf && `· ${f.cadastro.uf}`}</div>
+            <div>Status do CNPJ no cadastro: <span className={f.cadastro.status_cgc === 'C' ? 'text-emerald-400' : 'text-rose-400 font-semibold'}>{f.cadastro.status_cgc === 'C' ? 'consistente' : f.cadastro.status_cgc === 'E' ? 'com erro' : 'não validado'}</span></div>
+            <div>Última atualização cadastral: <span className={!f.cadastro.ult_atualizacao ? 'text-rose-400' : 'text-gray-200'}>{dBR(f.cadastro.ult_atualizacao)}</span></div>
+            <div>Títulos não reconhecidos: <span className={f.cadastro.pct_nr > 0 ? 'text-amber-300' : 'text-gray-400'}>{f.cadastro.pct_nr}% do saldo</span></div>
+          </div>
+        </div>
+      </div>
+
+      {f.compras.itens.length > 0 && (
+        <div className="card overflow-hidden">
+          <div className="bg-ink-900 px-4 py-3 border-b border-ink-700 text-sm font-semibold">Principais itens comprados (12 meses) <span className="text-xs text-gray-400 font-normal ml-2">alternativos = outros fornecedores dos mesmos itens em 24 meses</span></div>
+          <table className="w-full text-sm"><thead className="bg-ink-900/70 text-gray-400 uppercase text-xs"><tr>
+            <th className="text-left p-2 pl-4">Item</th><th className="text-right p-2">Qtd</th><th className="text-right p-2">Pedidos</th><th className="text-right p-2">Valor</th><th className="text-center p-2 pr-4">Alternativos</th></tr></thead>
+            <tbody>{f.compras.itens.map(i => (
+              <tr key={i.produto} className="border-t border-ink-700"><td className="p-2 pl-4 text-gray-200">{i.descricao || `produto ${i.produto}`}<span className="text-xs text-gray-500 font-mono ml-2">{i.produto}</span></td>
+                <td className="p-2 text-right font-mono text-gray-400">{fmtN(i.qtd)}</td><td className="p-2 text-right font-mono text-gray-400">{fmtN(i.pedidos)}</td>
+                <td className="p-2 text-right font-mono text-gray-200">{fmt(i.vl)}</td>
+                <td className="p-2 pr-4 text-center font-mono"><span className={i.alternativos === 0 ? 'text-rose-400 font-bold' : i.alternativos < 3 ? 'text-amber-400' : 'text-emerald-400'}>{i.alternativos === 0 ? 'exclusivo' : i.alternativos}</span></td></tr>))}</tbody></table>
+        </div>
+      )}
+
+      {f.compras.pedidos.length > 0 && (
+        <div className="card overflow-hidden">
+          <div className="bg-ink-900 px-4 py-3 border-b border-ink-700 text-sm font-semibold">Últimos pedidos de compra (12 meses)</div>
+          <table className="w-full text-sm"><thead className="bg-ink-900/70 text-gray-400 uppercase text-xs"><tr>
+            <th className="text-left p-2 pl-4">Pedido</th><th className="text-center p-2">Filial</th><th className="text-center p-2">Emissão</th><th className="text-left p-2">Situação</th><th className="text-right p-2">Itens</th><th className="text-right p-2 pr-4">Valor</th></tr></thead>
+            <tbody>{f.compras.pedidos.map(pd => (
+              <tr key={`${pd.fil_id}-${pd.pedido}`} className="border-t border-ink-700"><td className="p-2 pl-4 font-mono text-gray-300">{pd.pedido}</td><td className="p-2 text-center font-mono text-gray-400">{pd.fil_id}</td>
+                <td className="p-2 text-center font-mono text-gray-400">{dBR(pd.data)}</td><td className="p-2 text-xs text-gray-300">{SIT_PED[pd.situacao] || pd.situacao}</td>
+                <td className="p-2 text-right font-mono text-gray-400">{fmtN(pd.itens)}</td><td className="p-2 pr-4 text-right font-mono text-gray-200">{fmt(pd.vl)}</td></tr>))}</tbody></table>
+        </div>
+      )}
 
       <div className="card overflow-hidden">
         <div className="bg-ink-900 px-4 py-3 border-b border-ink-700 text-sm font-semibold">Títulos em aberto <span className="text-xs text-gray-400 font-normal ml-2">{fmtN(f.titulos.length)} título(s) · toda lista de títulos mostra a filial</span></div>

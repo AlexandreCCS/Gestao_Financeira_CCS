@@ -21,6 +21,7 @@ import PainelPagamentos from './pages/pagamentos/PainelPagamentos.jsx';
 import CarteiraFornecedores from './pages/pagamentos/CarteiraFornecedores.jsx';
 import FichaFornecedor from './pages/pagamentos/FichaFornecedor.jsx';
 import ParametrosFornecedor from './pages/pagamentos/ParametrosFornecedor.jsx';
+import AjudaPagamentos from './pages/pagamentos/Ajuda.jsx';
 // [10/07/2026 - Alexandre Carvalho] modulo Liberacao de Data de Baixa
 import LiberacaoBaixa from './pages/LiberacaoBaixa.jsx';
 import LiberacaoExcAlt from './pages/LiberacaoExcAlt.jsx';
@@ -104,6 +105,7 @@ createRoot(document.getElementById('root')).render(
       <Route path="/pagamentos/carteira"        element={<Protect modulo="PAGAMENTOS"><CarteiraFornecedores /></Protect>} />
       <Route path="/pagamentos/fornecedor/:agn" element={<Protect modulo="PAGAMENTOS"><FichaFornecedor /></Protect>} />
       <Route path="/pagamentos/parametros"      element={<Protect modulo="PAGAMENTOS" adminOnly><ParametrosFornecedor /></Protect>} />
+      <Route path="/pagamentos/ajuda"           element={<Protect modulo="PAGAMENTOS"><AjudaPagamentos /></Protect>} />
       {/* [10/07/2026 - Alexandre Carvalho] modulo Liberacao de Data de Baixa */}
       <Route path="/liberacao-baixa" element={<Protect modulo="LIBERACAO_BAIXA"><LiberacaoBaixa /></Protect>} />
       <Route path="/liberacao-exc-alt" element={<Protect modulo="LIBERACAO_BAIXA"><LiberacaoExcAlt /></Protect>} />

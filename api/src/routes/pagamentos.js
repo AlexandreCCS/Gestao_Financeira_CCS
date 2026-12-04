@@ -177,6 +177,8 @@ export default async function pagamentosRoutes(app) {
       SELECT SC.AGN_IN_CODIGO AS AGN, ${NOME} AS FORN,
              SC.SCORE, SC.CLASSE, SC.C_DEPENDENCIA, SC.C_EXPOSICAO, SC.C_COMPORTAMENTO, SC.C_CONDICOES, SC.C_CADASTRO,
              SC.VL_PAGO_12M, SC.QT_PAG_12M, SC.ATRASO_MEDIO_12M, SC.PCT_PRAZO_12M, SC.SHARE_12M,
+             SC.VL_COMPRAS_12M, SC.QT_PED_12M, SC.QT_ITENS_12M, SC.QT_ITENS_EXCL, SC.MEDIA_ALT, SC.SHARE_COMPRAS,
+             SC.VL_JUROS_12M, SC.VL_DESC_12M, SC.PRAZO_NEG_MEDIO, SC.CH_STATUS_CGC, TO_CHAR(SC.DT_ULT_ATU_CAD,'YYYY-MM-DD') AS DT_ULT_ATU_CAD, SC.PCT_NR,
              TO_CHAR(SC.DT_CALCULO,'YYYY-MM-DD HH24:MI') AS DT_CALCULO,
              S.SALDO_TOTAL, S.SALDO_VENCIDO, S.SALDO_AVENCER, S.QT_TIT_TOTAL, S.QT_TIT_VENCIDOS, S.MAIOR_ATRASO_DIAS,
              S.VL_AVENCER_7, S.VL_AVENCER_30, S.VL_D180P, S.SALDO_NR, S.QT_NR, S.QT_PRORROGADOS,
@@ -201,6 +203,11 @@ export default async function pagamentosRoutes(app) {
       atraso_medio_12m: Math.round(num(r.ATRASO_MEDIO_12M) * 10) / 10,
       pct_prazo_12m: Math.round(num(r.PCT_PRAZO_12M) * 1000) / 10,
       share_12m: Math.round(num(r.SHARE_12M) * 10000) / 100,
+      // [04/12/2026] fase 2: compras, condicoes e cadastro
+      compras_12m: num(r.VL_COMPRAS_12M), qt_ped_12m: num(r.QT_PED_12M), qt_itens_12m: num(r.QT_ITENS_12M), qt_itens_excl: num(r.QT_ITENS_EXCL),
+      media_alt: r.MEDIA_ALT != null ? Math.round(num(r.MEDIA_ALT) * 10) / 10 : null, share_compras: Math.round(num(r.SHARE_COMPRAS) * 10000) / 100,
+      juros_12m: num(r.VL_JUROS_12M), desc_12m: num(r.VL_DESC_12M), prazo_neg: r.PRAZO_NEG_MEDIO != null ? Math.round(num(r.PRAZO_NEG_MEDIO)) : null,
+      status_cgc: r.CH_STATUS_CGC || null, dt_ult_atu_cad: r.DT_ULT_ATU_CAD || null, pct_nr: Math.round(num(r.PCT_NR) * 1000) / 10,
       dt_calculo: r.DT_CALCULO || null
     }));
     const terc = fornecedores.filter(f => !f.grupo && f.saldo_total > 0);
@@ -223,9 +230,11 @@ export default async function pagamentosRoutes(app) {
   app.get('/pagamentos/fornecedor/:agn', guard, async (req) => {
     const agn = parseInt(req.params.agn, 10);
     if (!agn) { const e = new Error('agn invalido'); e.statusCode = 400; throw e; }
-    const [scoreR, cartR, serieR, titR, pagR, pagMesR, adtR] = await Promise.all([
+    const [scoreR, cartR, serieR, titR, pagR, pagMesR, adtR, pedR, itensR] = await Promise.all([
       megaQuery(`
-        SELECT SC.*, ${NOME} AS FORN, G.AGN_ST_FANTASIA, TO_CHAR(SC.DT_CALCULO,'YYYY-MM-DD HH24:MI') AS DT_CALC
+        SELECT SC.*, ${NOME} AS FORN, G.AGN_ST_FANTASIA, G.AGN_ST_CGC, G.AGN_CH_TIPOPESSOAFJ, G.UF_ST_SIGLA, G.AGN_CH_STATUSCGC,
+               G.AGN_CH_STATUSINSCRESTADUAL, TO_CHAR(G.AGN_DT_ULTIMAATUCAD,'YYYY-MM-DD') AS DT_ATU_CAD,
+               TO_CHAR(SC.DT_CALCULO,'YYYY-MM-DD HH24:MI') AS DT_CALC, TO_CHAR(SC.DT_ULT_ATU_CAD,'YYYY-MM-DD') AS DT_ULT_ATU
           FROM MEGA.CCS_TB_GFIN_FORN_SCORE SC, MEGA.GLO_AGENTES G
          WHERE SC.AGN_IN_CODIGO = ${agn} AND G.AGN_IN_CODIGO (+) = SC.AGN_IN_CODIGO`),
       // carteira AO VIVO (mesma regra da fotografia)
@@ -275,7 +284,34 @@ export default async function pagamentosRoutes(app) {
          GROUP BY TO_CHAR(B.MOV_DT_DATADOCTO,'YYYY-MM') ORDER BY 1`),
       megaQuery(`
         SELECT COUNT(*) AS QT, NVL(SUM(SALDO),0) AS VL FROM MEGA.FIN_VW_ADIANTAMENTO
-         WHERE AGN_IN_CODIGO = ${agn} AND AGN_TAU_ST_CODIGO = 'F' AND SALDO > 0`)
+         WHERE AGN_IN_CODIGO = ${agn} AND AGN_TAU_ST_CODIGO = 'F' AND SALDO > 0`),
+      // [04/12/2026] fase 2: ultimos pedidos de compra (12 m)
+      megaQuery(`
+        SELECT * FROM (
+          SELECT P.PDC_IN_CODIGO AS PED, P.FIL_IN_CODIGO AS FIL, TO_CHAR(P.PDC_DT_EMISSAO,'YYYY-MM-DD') AS DT, P.PDC_ST_SITUACAO AS SIT,
+                 P.PDC_RE_TOTALPEDIDO AS VL, (SELECT COUNT(*) FROM MEGA.EST_ITENSPEDCOMPRA I WHERE I.PDC_IN_CODIGO = P.PDC_IN_CODIGO AND I.ORG_IN_CODIGO = P.ORG_IN_CODIGO) AS ITENS
+            FROM MEGA.EST_PEDCOMPRAS P
+           WHERE P.AGN_IN_CODIGO = ${agn} AND P.PDC_DT_EMISSAO >= ADD_MONTHS(TRUNC(SYSDATE), -12)
+           ORDER BY P.PDC_DT_EMISSAO DESC, P.PDC_IN_CODIGO DESC
+        ) WHERE ROWNUM <= 12`),
+      // principais itens comprados (12 m) com fornecedores alternativos (24 m)
+      megaQuery(`
+        SELECT * FROM (
+          SELECT I.PRO_IN_CODIGO AS PRO, SUBSTR(NVL(PR.PRO_ST_DESCRICAO, ''), 1, 60) AS DESCR, SUM(I.ITP_RE_VLTOTAL) AS VL,
+                 SUM(I.ITP_RE_QUANTIDADE) AS QTD, COUNT(DISTINCT P.PDC_IN_CODIGO) AS PED, NVL(MAX(ALT.N_FORN), 1) - 1 AS ALTERNATIVOS
+            FROM MEGA.EST_PEDCOMPRAS P, MEGA.EST_ITENSPEDCOMPRA I, MEGA.EST_PRODUTOS PR,
+                 (SELECT I2.PRO_IN_CODIGO, COUNT(DISTINCT P2.AGN_IN_CODIGO) AS N_FORN
+                    FROM MEGA.EST_PEDCOMPRAS P2, MEGA.EST_ITENSPEDCOMPRA I2
+                   WHERE I2.PDC_IN_CODIGO = P2.PDC_IN_CODIGO AND I2.ORG_IN_CODIGO = P2.ORG_IN_CODIGO
+                     AND P2.PDC_DT_EMISSAO >= ADD_MONTHS(TRUNC(SYSDATE), -24) AND P2.PDC_ST_SITUACAO NOT IN ('PC','PR')
+                   GROUP BY I2.PRO_IN_CODIGO) ALT
+           WHERE I.PDC_IN_CODIGO = P.PDC_IN_CODIGO AND I.ORG_IN_CODIGO = P.ORG_IN_CODIGO
+             AND PR.PRO_IN_CODIGO (+) = I.PRO_IN_CODIGO AND PR.PRO_TAB_IN_CODIGO (+) = I.PRO_TAB_IN_CODIGO AND PR.PRO_PAD_IN_CODIGO (+) = I.PRO_PAD_IN_CODIGO
+             AND ALT.PRO_IN_CODIGO (+) = I.PRO_IN_CODIGO
+             AND P.AGN_IN_CODIGO = ${agn} AND P.PDC_DT_EMISSAO >= ADD_MONTHS(TRUNC(SYSDATE), -12) AND P.PDC_ST_SITUACAO NOT IN ('PC','PR')
+           GROUP BY I.PRO_IN_CODIGO, SUBSTR(NVL(PR.PRO_ST_DESCRICAO, ''), 1, 60)
+           ORDER BY VL DESC
+        ) WHERE ROWNUM <= 10`)
     ]);
     if (!scoreR.length) { const e = new Error('fornecedor sem score'); e.statusCode = 404; throw e; }
     const s = scoreR[0], c = cartR[0] || {}, ad = adtR[0] || {};
@@ -300,11 +336,63 @@ export default async function pagamentosRoutes(app) {
         saldo_nr: num(c.SALDO_NR), qt_nr: num(c.QT_NR)
       },
       creditos: { qt: num(ad.QT), vl: num(ad.VL) },
+      // [04/12/2026] fase 2
+      cadastro: {
+        cnpj: s.AGN_ST_CGC || '', tipo_pessoa: s.AGN_CH_TIPOPESSOAFJ || '', uf: s.UF_ST_SIGLA || '',
+        status_cgc: s.AGN_CH_STATUSCGC || '', status_ie: s.AGN_CH_STATUSINSCRESTADUAL || '',
+        ult_atualizacao: s.DT_ATU_CAD || null, pct_nr: Math.round(num(s.PCT_NR) * 1000) / 10
+      },
+      compras: {
+        vl_12m: num(s.VL_COMPRAS_12M), qt_ped_12m: num(s.QT_PED_12M), qt_itens_12m: num(s.QT_ITENS_12M), qt_itens_excl: num(s.QT_ITENS_EXCL),
+        media_alt: s.MEDIA_ALT != null ? Math.round(num(s.MEDIA_ALT) * 10) / 10 : null, share: Math.round(num(s.SHARE_COMPRAS) * 10000) / 100,
+        pedidos: pedR.map(r => ({ pedido: num(r.PED), fil_id: num(r.FIL), data: r.DT, situacao: r.SIT, vl: num(r.VL), itens: num(r.ITENS) })),
+        itens: itensR.map(r => ({ produto: num(r.PRO), descricao: r.DESCR || '', vl: num(r.VL), qtd: num(r.QTD), pedidos: num(r.PED), alternativos: num(r.ALTERNATIVOS) }))
+      },
+      condicoes: {
+        juros_12m: num(s.VL_JUROS_12M), desc_12m: num(s.VL_DESC_12M), prazo_neg: s.PRAZO_NEG_MEDIO != null ? Math.round(num(s.PRAZO_NEG_MEDIO)) : null,
+        pct_juros: num(s.VL_PAGO_12M) > 0 ? Math.round(num(s.VL_JUROS_12M) / num(s.VL_PAGO_12M) * 10000) / 100 : 0,
+        pct_desc: num(s.VL_PAGO_12M) > 0 ? Math.round(num(s.VL_DESC_12M) / num(s.VL_PAGO_12M) * 10000) / 100 : 0
+      },
       tendencia: serieR.map(r => ({ data: r.DT, saldo_total: num(r.SALDO_TOTAL), saldo_vencido: num(r.SALDO_VENCIDO), score: r.SCORE != null ? num(r.SCORE) : null })),
       titulos: titR.map(r => ({
         lancto: num(r.LANCTO), documento: r.DOC, parcela: r.PARC, tipo: r.TPD, fil_id: num(r.FIL), vencto: r.VENCTO, prorrogado: r.PRORROGADO,
         valor: num(r.VALOR), saldo: num(r.SALDO), dias_atraso: num(r.DIAS), reconhecido: r.REC === 'S', hist: r.HIST || ''
       }))
+    };
+  });
+
+  // [04/12/2026] Fornecedor aleatorio para o exemplo da tela de Ajuda: terceiro, com saldo, compras e pagamentos
+  app.get('/pagamentos/exemplo', guard, async () => {
+    const rows = await megaQuery(`
+      SELECT * FROM (
+        SELECT SC.AGN_IN_CODIGO AS AGN, ${NOME} AS FORN, SC.SCORE, SC.CLASSE,
+               SC.C_DEPENDENCIA, SC.C_EXPOSICAO, SC.C_COMPORTAMENTO, SC.C_CONDICOES, SC.C_CADASTRO,
+               SC.VL_PAGO_12M, SC.QT_PAG_12M, SC.ATRASO_MEDIO_12M, SC.PCT_PRAZO_12M, SC.SHARE_12M,
+               SC.VL_COMPRAS_12M, SC.MEDIA_ALT, SC.SHARE_COMPRAS, SC.VL_JUROS_12M, SC.VL_DESC_12M, SC.PRAZO_NEG_MEDIO,
+               SC.CH_STATUS_CGC, TO_CHAR(SC.DT_ULT_ATU_CAD,'YYYY-MM-DD') AS DT_ATU, SC.PCT_NR,
+               S.SALDO_TOTAL, S.SALDO_VENCIDO, S.SALDO_NR
+          FROM MEGA.CCS_TB_GFIN_FORN_SCORE SC, MEGA.CCS_TB_GFIN_FORN_SNAP S, MEGA.GLO_AGENTES G
+         WHERE S.AGN_IN_CODIGO = SC.AGN_IN_CODIGO AND S.SNAP_DT = (SELECT MAX(SNAP_DT) FROM MEGA.CCS_TB_GFIN_FORN_SNAP)
+           AND G.AGN_IN_CODIGO (+) = SC.AGN_IN_CODIGO
+           AND S.CH_GRUPO = 'N' AND S.SALDO_TOTAL > 50000 AND SC.VL_COMPRAS_12M > 0 AND SC.QT_PAG_12M >= 5
+         ORDER BY DBMS_RANDOM.VALUE
+      ) WHERE ROWNUM = 1`);
+    if (!rows.length) return { disponivel: false };
+    const r = rows[0];
+    const par = await megaQuery(`SELECT PARAM_ST_CHAVE, PARAM_RE_VALOR FROM MEGA.CCS_TB_GFIN_FORN_PARAM`);
+    const parametros = {}; for (const p of par) parametros[p.PARAM_ST_CHAVE] = Number(p.PARAM_RE_VALOR);
+    return {
+      disponivel: true,
+      fornecedor: { agn_id: num(r.AGN), nome: r.FORN || `Fornecedor ${r.AGN}`, score: num(r.SCORE), classe: r.CLASSE,
+        componentes: { dependencia: num(r.C_DEPENDENCIA), exposicao: num(r.C_EXPOSICAO), comportamento: num(r.C_COMPORTAMENTO), condicoes: num(r.C_CONDICOES), cadastro: num(r.C_CADASTRO) } },
+      dados: {
+        saldo_total: num(r.SALDO_TOTAL), saldo_vencido: num(r.SALDO_VENCIDO), saldo_nr: num(r.SALDO_NR),
+        pago_12m: num(r.VL_PAGO_12M), qt_pag_12m: num(r.QT_PAG_12M), atraso_medio: num(r.ATRASO_MEDIO_12M), pct_prazo: num(r.PCT_PRAZO_12M), share_pag: num(r.SHARE_12M),
+        compras_12m: num(r.VL_COMPRAS_12M), media_alt: r.MEDIA_ALT != null ? num(r.MEDIA_ALT) : null, share_compras: num(r.SHARE_COMPRAS),
+        juros_12m: num(r.VL_JUROS_12M), desc_12m: num(r.VL_DESC_12M), prazo_neg: r.PRAZO_NEG_MEDIO != null ? num(r.PRAZO_NEG_MEDIO) : null,
+        status_cgc: r.CH_STATUS_CGC || '', dt_ult_atu_cad: r.DT_ATU || null, pct_nr: num(r.PCT_NR)
+      },
+      parametros
     };
   });
 

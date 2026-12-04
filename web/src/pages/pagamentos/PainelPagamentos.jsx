@@ -50,7 +50,8 @@ export default function PainelPagamentos() {
 
   return (
     <div className="p-6 space-y-6 max-w-6xl mx-auto">
-      <div>
+      <div className="flex items-start justify-between">
+       <div>
         <h1 className="text-xl font-bold text-prim-400 flex items-center gap-2">
           <Activity size={20} /> Inteligência de Pagamentos · Painel Executivo
         </h1>
@@ -58,6 +59,8 @@ export default function PainelPagamentos() {
           Contas a pagar <b>real</b>: fornecedores terceiros com título reconhecido. Títulos não reconhecidos e
           empresas do grupo aparecem separados, nunca somados. Fotografia de {p.snap_dt ? p.snap_dt.split('-').reverse().join('/') : '—'}.
         </p>
+       </div>
+       <button className="btn-ghost" onClick={() => nav('/pagamentos/ajuda')} title="Como funciona o score de fornecedor">? Ajuda</button>
       </div>
 
       {/* KPIs */}
@@ -73,7 +76,7 @@ export default function PainelPagamentos() {
         <Kpi icon={<Clock size={15} />} label="Pago no prazo (12 m)" value={`${k.pct_prazo_12m}%`}
              sub={`${fmtK(k.pago_12m)} pagos · atraso médio ${fmtN(k.atraso_medio_12m)}d`} color={k.pct_prazo_12m >= 85 ? 'prim' : 'rose'} />
         <Kpi icon={<Gauge size={15} />} label="Score médio" value={fmtN(k.score_medio)}
-             sub="0–1000 · maior = mais atenção" color="acc" />
+             sub="0–1000 · maior = mais atenção · A ≥ 450" color="acc" />
       </div>
 
       {/* Fora do real: nao reconhecidos + grupo */}
@@ -150,7 +153,7 @@ export default function PainelPagamentos() {
               </div>
             ))}
           </div>
-          <div className="text-[11px] text-gray-500 mt-2">A = estratégico (não pode atrasar) · E = pouca dependência. Fase 1: dependência, exposição e comportamento; condições e cadastro entram na fase 2.</div>
+          <div className="text-[11px] text-gray-500 mt-2">A = estratégico (não pode atrasar) · E = pouca dependência. Cinco fatores: dependência (compras e alternativas), exposição, comportamento da Quality, condições comerciais e cadastro.</div>
         </div>
       </div>
 

@@ -6,10 +6,23 @@ import { useNavigate } from 'react-router-dom';
 import { FileSpreadsheet, Search, Gauge, AlertTriangle, SlidersHorizontal, Wallet } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { api, getSession } from '../../api/client';
-import { ClasseBadge, ScoreBar } from '../credito/CarteiraCredito.jsx';
+import { ClasseBadge } from '../credito/CarteiraCredito.jsx';
 
 const fmt  = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN = v => Number(v || 0).toLocaleString('pt-BR');
+// barrinha de score com as faixas do modulo de pagamentos (calibradas 04/12/2026; ver Parametros)
+export const FAIXAS_PAG = { A: 450, B: 320, C: 210, D: 140 };
+export function ScoreBarPag({ score, faixas = FAIXAS_PAG }) {
+  const s = Number(score || 0);
+  const cor = s >= faixas.A ? 'bg-emerald-500' : s >= faixas.B ? 'bg-prim-500' : s >= faixas.C ? 'bg-amber-500' : s >= faixas.D ? 'bg-orange-500' : 'bg-rose-500';
+  return (
+    <div className="flex items-center gap-2">
+      <div className="flex-1 h-2 bg-ink-700 rounded overflow-hidden min-w-[60px]"><div className={`h-full ${cor}`} style={{ width: `${Math.min(100, s / 7)}%` }} /></div>
+      <span className="text-xs font-mono text-gray-300 w-9 text-right">{s || '—'}</span>
+    </div>
+  );
+}
+
 const FAIXAS = ['todas', 'A', 'B', 'C', 'D', 'E'];
 
 export default function CarteiraFornecedores() {
@@ -38,7 +51,7 @@ export default function CarteiraFornecedores() {
     if (soComSaldo) arr = arr.filter(f => f.saldo_total > 0 || f.saldo_nr > 0);
     if (classe !== 'todas') arr = arr.filter(f => f.classe === classe);
     if (busca.trim()) { const q = busca.toLowerCase(); arr = arr.filter(f => String(f.agn_id).includes(q) || (f.fornecedor || '').toLowerCase().includes(q)); }
-    const key = { score: f => f.score || 0, vencido: f => f.saldo_vencido, saldo: f => f.saldo_total, av30: f => f.av30, pago: f => f.pago_12m }[ordem] || (f => f.score || 0);
+    const key = { score: f => f.score || 0, vencido: f => f.saldo_vencido, saldo: f => f.saldo_total, av30: f => f.av30, pago: f => f.pago_12m, compras: f => f.compras_12m }[ordem] || (f => f.score || 0);
     return [...arr].sort((a, b) => key(b) - key(a));
   }, [resp, incluirGrupo, soComSaldo, classe, busca, ordem]);
 
@@ -49,6 +62,10 @@ export default function CarteiraFornecedores() {
       'Vencido 180+': f.vl_180p, 'Títulos': f.qt_tit_total, 'Títulos vencidos': f.qt_tit_vencidos, 'Maior atraso (d)': f.maior_atraso_dias,
       'Prorrogados': f.qt_prorrogados, 'Não reconhecido': f.saldo_nr, 'Pago 12m': f.pago_12m, 'Pagamentos 12m': f.qt_pag_12m,
       'Atraso médio da Quality (d)': f.atraso_medio_12m, '% pago no prazo': f.pct_prazo_12m, '% dos pagamentos': f.share_12m,
+      'Compras 12m (pedidos)': f.compras_12m, 'Pedidos 12m': f.qt_ped_12m, '% das compras': f.share_compras, 'Itens comprados': f.qt_itens_12m,
+      'Itens sem alternativa': f.qt_itens_excl, 'Média de fornecedores alternativos': f.media_alt, 'Juros/multa pagos 12m': f.juros_12m,
+      'Descontos obtidos 12m': f.desc_12m, 'Prazo negociado médio (d)': f.prazo_neg, 'Status CNPJ': f.status_cgc, 'Últ. atualização cadastral': f.dt_ult_atu_cad,
+      Condições: f.componentes.condicoes, Cadastro: f.componentes.cadastro,
       Dependência: f.componentes.dependencia, Exposição: f.componentes.exposicao, Comportamento: f.componentes.comportamento,
       'Empresa do grupo': f.grupo ? 'Sim' : 'Não'
     }));
@@ -63,9 +80,12 @@ export default function CarteiraFornecedores() {
       <div className="flex items-start justify-between">
         <div>
           <h1 className="text-xl font-bold text-prim-400">Inteligência de Pagamentos · Carteira de Fornecedores</h1>
-          <p className="text-sm text-gray-400">Score 0–1000 e classe A–E de cada fornecedor: quanto a Quality depende dele e o que custa atrasá-lo. Recalculado diariamente.</p>
+          <p className="text-sm text-gray-400">Score 0–1000 e classe A–E de cada fornecedor: quanto a Quality depende dele e o que custa atrasá-lo. Recalculado diariamente; faixas calibradas pela base (A ≥ 450, B ≥ 320, C ≥ 210, D ≥ 140).</p>
         </div>
-        {isAdmin && <button className="btn-ghost" onClick={() => nav('/pagamentos/parametros')}><SlidersHorizontal size={16} /> Parâmetros do Score</button>}
+        <div className="flex gap-2">
+          <button className="btn-ghost" onClick={() => nav('/pagamentos/ajuda')} title="Como funciona o score de fornecedor">? Ajuda</button>
+          {isAdmin && <button className="btn-ghost" onClick={() => nav('/pagamentos/parametros')}><SlidersHorizontal size={16} /> Parâmetros do Score</button>}
+        </div>
       </div>
 
       {erro && <div className="bg-red-900/40 text-red-200 text-sm rounded p-3">{erro}</div>}
@@ -103,7 +123,7 @@ export default function CarteiraFornecedores() {
             </div>
             <select className="bg-ink-800 text-xs text-gray-300 rounded px-2 py-1" value={ordem} onChange={e => setOrdem(e.target.value)}>
               <option value="score">ordenar por score</option><option value="vencido">por vencido</option><option value="saldo">por saldo real</option>
-              <option value="av30">por a vencer 30d</option><option value="pago">por pago 12m</option>
+              <option value="av30">por a vencer 30d</option><option value="pago">por pago 12m</option><option value="compras">por compras 12m</option>
             </select>
             <label className="flex items-center gap-1.5 text-xs text-gray-300 ml-2 cursor-pointer"><input type="checkbox" checked={soComSaldo} onChange={e => setSoComSaldo(e.target.checked)} /> só com saldo em aberto</label>
             <label className="flex items-center gap-1.5 text-xs text-gray-300 cursor-pointer"><input type="checkbox" checked={incluirGrupo} onChange={e => setIncluirGrupo(e.target.checked)} /> incluir empresas do grupo</label>
@@ -120,7 +140,7 @@ export default function CarteiraFornecedores() {
                 <tr>
                   <th className="text-left p-2 pl-4">Fornecedor</th><th className="text-center p-2 w-16">Classe</th><th className="text-left p-2 w-40">Score</th>
                   <th className="text-right p-2">Saldo real</th><th className="text-right p-2">Vencido</th><th className="text-right p-2">A vencer 30d</th>
-                  <th className="text-right p-2">Maior atraso</th><th className="text-right p-2">Pago 12m</th><th className="text-right p-2 pr-4">No prazo</th>
+                  <th className="text-right p-2">Maior atraso</th><th className="text-right p-2">Compras 12m</th><th className="text-center p-2" title="média de fornecedores alternativos nos itens comprados">Altern.</th><th className="text-right p-2">Pago 12m</th><th className="text-right p-2 pr-4">No prazo</th>
                 </tr>
               </thead>
               <tbody>
@@ -135,16 +155,18 @@ export default function CarteiraFornecedores() {
                       <div className="text-xs text-gray-500 font-mono">cód. {f.agn_id} · {f.share_12m}% dos pagamentos</div>
                     </td>
                     <td className="p-2 text-center"><ClasseBadge classe={f.classe} /></td>
-                    <td className="p-2"><ScoreBar score={f.score} /></td>
+                    <td className="p-2"><ScoreBarPag score={f.score} /></td>
                     <td className="p-2 text-right font-mono text-gray-300">{fmt(f.saldo_total)}</td>
                     <td className="p-2 text-right font-mono text-rose-300">{f.saldo_vencido ? fmt(f.saldo_vencido) : '—'}</td>
                     <td className="p-2 text-right font-mono text-gray-300">{f.av30 ? fmt(f.av30) : '—'}</td>
                     <td className="p-2 text-right font-mono"><span className={f.maior_atraso_dias > 90 ? 'text-rose-400 font-bold' : f.maior_atraso_dias > 30 ? 'text-amber-400' : 'text-gray-400'}>{f.maior_atraso_dias ? `${fmtN(f.maior_atraso_dias)}d` : '—'}</span></td>
+                    <td className="p-2 text-right font-mono text-gray-400">{f.compras_12m ? fmt(f.compras_12m) : '—'}</td>
+                    <td className="p-2 text-center font-mono"><span className={f.media_alt == null ? 'text-gray-600' : f.media_alt < 1 ? 'text-rose-400 font-bold' : f.media_alt < 3 ? 'text-amber-400' : 'text-emerald-400'}>{f.media_alt == null ? '—' : f.media_alt}</span></td>
                     <td className="p-2 text-right font-mono text-gray-400">{f.pago_12m ? fmt(f.pago_12m) : '—'}</td>
                     <td className="p-2 pr-4 text-right font-mono"><span className={f.qt_pag_12m === 0 ? 'text-gray-600' : f.pct_prazo_12m >= 85 ? 'text-emerald-400' : 'text-amber-400'}>{f.qt_pag_12m ? `${f.pct_prazo_12m}%` : '—'}</span></td>
                   </tr>
                 ))}
-                {linhas.length === 0 && <tr><td colSpan={9} className="p-8 text-center text-gray-500">{busy ? 'Carregando...' : 'Nenhum fornecedor no filtro.'}</td></tr>}
+                {linhas.length === 0 && <tr><td colSpan={11} className="p-8 text-center text-gray-500">{busy ? 'Carregando...' : 'Nenhum fornecedor no filtro.'}</td></tr>}
               </tbody>
             </table>
           </div>

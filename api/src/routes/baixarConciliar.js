@@ -1190,6 +1190,7 @@ export default async function baixarConciliarRoutes(app) {
         ref: { type: 'string', maxLength: 40 }, tipo: { type: 'string', enum: ['P', 'R'] }, conta: { type: 'integer' }, org: { type: 'integer' }, data: { type: 'string', pattern: '^\\d{4}-\\d{2}-\\d{2}$' },
         tpd_fin: { type: 'string', maxLength: 10 }, doc_fin: { type: 'string', maxLength: 30 }, hist: { type: 'string', maxLength: 400 }, comp_id: { type: 'integer' },
         adto_agn: { type: 'integer', minimum: 1 }, adto_valor: { type: 'number', exclusiveMinimum: 0 },   // [04/12/2026] "Lancar Diferenca Adto" (sql/60)
+        desc_acao: { type: 'integer', enum: [608] },   // [04/12/2026] "Lancar Diferenca Desconto" (sql/61): banco menor que os titulos ate 0,99
         cbas: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'integer', minimum: 1 } },
         titulos: { type: 'array', minItems: 1, maxItems: 100, items: { type: 'object', required: ['seq', 'lancto', 'valor'], properties: {   // [12/11/2026] 30 -> 100, igual a CCS_P_GFIN_BXC_X
           seq: { type: 'integer' }, lancto: { type: 'integer' }, valor: { type: 'number' }, juros: { type: 'number' }, multa: { type: 'number' }, desconto: { type: 'number' }, ped_id: { type: 'integer' } } } } } } } } } }
@@ -1207,7 +1208,13 @@ export default async function baixarConciliarRoutes(app) {
         // [04/12/2026] "Lancar Diferenca Adto": a sobra do banco vira adiantamento de cliente (sql/60), nao juros: os encargos sao conferidos contra banco - adiantamento
         const adto = it.adto_valor ? r2(it.adto_valor) : 0;
         if (adto && (it.tipo !== 'R' || !it.adto_agn)) throw Object.assign(new Error('Diferenca como adiantamento so no contas a receber e com o cliente informado.'), { statusCode: 400 });
-        const conf = await esperadoDosTitulos(it.tipo, titulos, r2(li.valor - adto), it.data, P);
+        // [04/12/2026] "Lancar Diferenca Desconto" (sql/61): desconto 608 ate 0,99 no total, sem juros/multa; dispensa a liberacao de encargos (regra do Alexandre)
+        const desc608 = it.desc_acao === 608;
+        if (desc608) {
+          const td = r2(titulos.reduce((s2, t) => s2 + t.desconto, 0));
+          if (it.tipo !== 'R' || adto || td <= 0 || td > 0.99 || titulos.some(t => t.juros || t.multa)) throw Object.assign(new Error('Desconto da diferenca: so contas a receber, ate R$ 0,99 no total, sem juros/multa e sem adiantamento.'), { statusCode: 400 });
+        }
+        const conf = desc608 ? [] : await esperadoDosTitulos(it.tipo, titulos, r2(li.valor - adto), it.data, P);
         // [10/11/2026 - Alexandre Carvalho] titulo com pedido de liberacao: confere o pedido SEMPRE (antes so quando os encargos
         // diferiam da regra — juros 0 enviado com um pedido de juros 99,56 passava e o pedido era consumido sem o juros).
         for (const t of conf) {
@@ -1223,7 +1230,7 @@ export default async function baixarConciliarRoutes(app) {
           throw Object.assign(new Error(`Titulo ${t.lancto}: encargos diferentes da regra. Peca a liberacao de encargos antes de baixar.`), { statusCode: 409 });
         }
         if (P.exigeComprov && !simular && li.valor >= P.comprovAcima && ['PIX', 'DOCTEDP', 'DOCTEDR'].includes(it.tpd_fin) && !it.comp_id) throw Object.assign(new Error('Comprovante obrigatorio para PIX/TED deste valor.'), { statusCode: 409 });
-        r = await executarBaixa({ tipo: it.tipo, org: li.org, conta: li.conta, data: it.data, tpd_fin: it.tpd_fin || (it.tipo === 'P' ? 'PGTOM' : 'DEPR'), doc_fin: it.doc_fin || `EXT${it.cbas[0]}`, hist: it.hist || '', cbas: it.cbas, titulos, arquivo: req.body.arquivo || '', comp_id: it.comp_id, adto_agn: adto ? num(it.adto_agn) : null, adto_valor: adto || null }, ctx);
+        r = await executarBaixa({ tipo: it.tipo, org: li.org, conta: li.conta, data: it.data, tpd_fin: it.tpd_fin || (it.tipo === 'P' ? 'PGTOM' : 'DEPR'), doc_fin: it.doc_fin || `EXT${it.cbas[0]}`, hist: it.hist || '', cbas: it.cbas, titulos, arquivo: req.body.arquivo || '', comp_id: it.comp_id, adto_agn: adto ? num(it.adto_agn) : null, adto_valor: adto || null, desc_acao: desc608 ? 608 : null }, ctx);
         if (r.status === 'B') {
           for (const t of titulos.filter(x => x.ped_id)) await megaExec(`BEGIN UPDATE MEGA.CCS_TB_GFIN_BXC_PEDIDO SET PED_CH_STATUS = 'U', LOG_IN_CODIGO = ${r.log_id} WHERE PED_IN_CODIGO = ${t.ped_id} AND PED_CH_STATUS = 'L'; COMMIT; END;`).catch(() => {});
           if (it.comp_id) await megaExec(`BEGIN UPDATE MEGA.CCS_TB_GFIN_BXC_COMPROV SET LOG_IN_CODIGO = ${r.log_id} WHERE COMP_IN_CODIGO = ${num(it.comp_id)}; COMMIT; END;`).catch(() => {});

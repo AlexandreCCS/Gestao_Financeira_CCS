@@ -147,7 +147,8 @@ export default function BaixarConciliar() {
   const [periodo, setPeriodo] = useState({});       // [03/12/2026] conta de loja: id -> { de, ate } das duas listas (padrao: o dia da linha do banco)
   const [manual, setManual]   = useState({});       // [28/10/2026] id -> títulos escolhidos no painel de busca (o item vira "pronto")
   const [difCli, setDifCli]   = useState({});       // [04/12/2026] id -> { id, nome } cliente do adiantamento da diferenca (sql/60)
-  const [difAdto, setDifAdto] = useState({});       // [04/12/2026] id -> valor: titulos da busca com a sobra do banco como adiantamento (nao juros)
+  const [difAdto, setDifAdto] = useState({});
+  const [difDesc, setDifDesc] = useState({});       // [04/12/2026] id -> valor: titulos da busca com a falta do banco como desconto 608 (sql/61)       // [04/12/2026] id -> valor: titulos da busca com a sobra do banco como adiantamento (nao juros)
   const [lanc, setLanc]       = useState({});       // [28/10/2026] id -> { tipo: ADCLI|ADFOR|TRANSF, agn, nome, classe, ccusto, cba2, conta_nome } (flag marcada)
   const fileRef = useRef(null);
   const alvoArquivo = useRef(null);
@@ -217,7 +218,8 @@ export default function BaixarConciliar() {
     cbas: (item.linhas || []).map(l => l.cba),
     titulos: (item.titulos || []).map(t => { const x = titEditado(item, t); return { seq: x.seq, lancto: x.lancto, valor: x.valor, juros: x.juros, multa: x.multa, desconto: x.desconto, ped_id: x.pedido?.status === 'L' ? x.pedido.id : undefined }; }),
     comp_id: edits[item.id]?.comp?.comp_id,
-    ...(difAdto[item.id] ? { adto_valor: difAdto[item.id], adto_agn: difCli[item.id]?.id } : {})   // [04/12/2026] sql/60 (sem cliente a API recusa com mensagem)
+    ...(difAdto[item.id] ? { adto_valor: difAdto[item.id], adto_agn: difCli[item.id]?.id } : {}),   // [04/12/2026] sql/60 (sem cliente a API recusa com mensagem)
+    ...(difDesc[item.id] ? { desc_acao: 608 } : {})                                                  // [04/12/2026] sql/61
   });
 
   // executa uma lista: valida tudo (simular) -> mostra recusas -> grava os válidos
@@ -310,6 +312,20 @@ export default function BaixarConciliar() {
     pedirConfirmacao([{ ...payloadBaixa(item), titulos: tits, adto_agn: c.id, adto_valor: dif }], api.bxcExecutar, 'Baixar e Lançar Diferença Adto?',
       `${fmt(item.valor_banco)}: ${fmtN(tits.length)} título(s) quitado(s) (${fmt(soma)}) + adiantamento de cliente de ${fmt(dif)} para ${c.id} · ${c.nome} (ação 704, classe 505, CC 196). Tudo conciliado junto com a linha do extrato.`);
   }
+  // [04/12/2026] "LANCAR DIFERENCA DESCONTO" (sql/61): banco MENOR que os titulos ate 0,99 -> quita os titulos e a falta vira desconto
+  // na acao 608 (Desconto Concedido CRE, classe 468, CC 311) no ultimo titulo por vencimento.
+  const DESC_MAX = 0.99;
+  function decidirBaixarDesc(item) {
+    const sel = escolha[item.id] || new Set();
+    const cands = (item.candidatos || []).filter(c => sel.has(c.lancto)).sort((a, b) => String(a.venc).localeCompare(String(b.venc)));
+    const soma = r2(cands.reduce((s2, c) => s2 + Number(c.saldo || 0), 0)), dif = r2(soma - Number(item.valor_banco));
+    if (!cands.length || dif <= 0.005 || dif > DESC_MAX + 0.0001) return;
+    const tits = cands.map((c, i) => { const ult = i === cands.length - 1; return { seq: c.seq, lancto: c.lancto, valor: ult ? r2(Number(c.saldo) - dif) : r2(c.saldo), juros: 0, multa: 0, desconto: ult ? dif : 0 }; });
+    if (tits[tits.length - 1].valor <= 0) return;
+    const u = cands[cands.length - 1];
+    pedirConfirmacao([{ ...payloadBaixa(item), titulos: tits, desc_acao: 608 }], api.bxcExecutar, 'Baixar e Lançar Diferença Desconto?',
+      `${fmt(item.valor_banco)} quita ${fmtN(tits.length)} título(s) (${fmt(soma)}) com desconto de ${fmt(dif)} em ${u.doc}/${u.parcela} (ação 608 Desconto Concedido, classe 468, CC 311). Tudo conciliado com a linha do extrato.`);
+  }
   function decidirBaixar(item) {
     const sel = escolha[item.id] || new Set();
     const cands = (item.candidatos || []).filter(c => sel.has(c.lancto)).sort((a, b) => String(a.venc).localeCompare(String(b.venc)));
@@ -325,13 +341,18 @@ export default function BaixarConciliar() {
   }
   // [28/10/2026] títulos vindos do painel de busca: soma ≥ banco → o último fica parcial; soma < banco → a diferença vira juros no último
   // (precisa de "Editar encargos" ou do pedido de liberação, como qualquer encargo fora da regra; o servidor confere de novo).
-  function usarTitulos(item, sel, comoAdto = false) {
+  function usarTitulos(item, sel, modo = '') {   // [04/12/2026] modo: '' | 'adto' (sql/60) | 'desc' (sql/61)
+    const comoAdto = modo === 'adto';
     const ord = [...sel].sort((a, b) => String(a.venc).localeCompare(String(b.venc)) || a.lancto - b.lancto);
     let resta = r2(item.valor_banco); const tits = [];
     for (const t of ord) {
       const v = r2(Math.min(Number(t.saldo || 0), resta)); if (v <= 0) break;
       tits.push({ ...t, tipo_item: item.tipo, valor: v, juros: 0, multa: 0, desconto: 0, calc: { juros: 0, multa: 0, desconto: 0 } }); resta = r2(resta - v);
     }
+    // [04/12/2026] "Lancar Diferenca Desconto": o que falta no ultimo titulo (ate 0,99) vira desconto 608 e ele quita
+    const falta = tits.length ? r2(Number(tits[tits.length - 1].saldo || 0) - tits[tits.length - 1].valor) : 0;
+    if (modo === 'desc' && falta > 0.005 && falta <= 0.99 + 0.0001) { tits[tits.length - 1].desconto = falta; setDifDesc(d => ({ ...d, [item.id]: falta })); }
+    else setDifDesc(d => { const n = { ...d }; delete n[item.id]; return n; });
     // [04/12/2026] "Lancar Diferenca Adto": a sobra vira adiantamento de cliente (sql/60) em vez de juros no ultimo titulo
     if (comoAdto && resta > 0.005 && tits.length) {
       setDifAdto(d => ({ ...d, [item.id]: resta }));
@@ -350,7 +371,7 @@ export default function BaixarConciliar() {
     setLanc(l => ({ ...l, [item.id]: x })); setManual(m => { const n = { ...m }; delete n[item.id]; return n; });
     setMarcados(m => { const n = new Set(m); n.add(item.id); return n; }); setModal(null);
   };
-  const desfazerEscolha = item => { setDifAdto(d => { const n = { ...d }; delete n[item.id]; return n; }); setManual(m => { const n = { ...m }; delete n[item.id]; return n; }); setLanc(l => { const n = { ...l }; delete n[item.id]; return n; }); setMarcados(m => { const n = new Set(m); n.delete(item.id); return n; }); };
+  const desfazerEscolha = item => { setDifDesc(d => { const n = { ...d }; delete n[item.id]; return n; }); setDifAdto(d => { const n = { ...d }; delete n[item.id]; return n; }); setManual(m => { const n = { ...m }; delete n[item.id]; return n; }); setLanc(l => { const n = { ...l }; delete n[item.id]; return n; }); setMarcados(m => { const n = new Set(m); n.delete(item.id); return n; }); };
   async function ignorar(item, motivo) {
     setRodando(true);
     try { for (const l of item.linhas || []) await api.bxcIgnorar(l.cba, motivo); } catch (e) { setErro(e.message); }
@@ -500,6 +521,7 @@ export default function BaixarConciliar() {
                           <PencilLine size={13} /> {liberaDireto ? 'Editar encargos' : 'Pedir liberação'}</button>)}
                   </div>
                 ))}
+                {!feito && difDesc[item.id] > 0 && <div className="rounded-lg border border-amber-700/40 bg-amber-900/10 p-2 text-xs text-gray-200">Diferença Desconto: <b>{fmt(difDesc[item.id])}</b> de desconto no último título (ação 608 Desconto Concedido, classe 468, CC 311); o título fica quitado.</div>}
                 {!feito && difAdto[item.id] > 0 && <div className="rounded-lg border border-prim-700/40 bg-prim-900/10 p-2 space-y-1">
                   <div className="text-xs text-gray-200">Diferença Adto: <b>{fmt(difAdto[item.id])}</b> vira adiantamento de cliente (ação 704, classe 505, CC 196), conciliado junto com a baixa.</div>
                   <DifCliente opcoes={clientesDe((item.titulos || []).map(t => ({ id: t.agn_id, nome: t.agn_nome })))} valor={difCli[item.id]} onEscolher={c => setDifCli(x => ({ ...x, [item.id]: c }))} />
@@ -616,6 +638,9 @@ export default function BaixarConciliar() {
                     return sel.size > 0 && <div className="flex flex-wrap items-center gap-3 pt-1">
                       <span className={`text-xs ${soma + 0.005 >= Number(item.valor_banco) ? 'text-emerald-300' : 'text-rose-300'}`}>saldo escolhido {fmt(soma)} {soma + 0.005 >= Number(item.valor_banco) ? (soma - Number(item.valor_banco) > 0.005 ? '· sobra no título (baixa parcial)' : '· fecha com o banco') : '· ainda falta ' + fmt(Number(item.valor_banco) - soma)}</span>
                       <button className="btn-prim text-xs py-1.5" disabled={rodando || soma + 0.005 < Number(item.valor_banco)} onClick={() => decidirBaixar(item)}><Zap size={13} /> Baixar e conciliar</button>
+                      {/* [04/12/2026] banco menor que os titulos ate 0,99 (so receber): quita e a falta vira desconto 608 (sql/61) */}
+                      {item.tipo === 'R' && soma - Number(item.valor_banco) > 0.005 && soma - Number(item.valor_banco) <= DESC_MAX + 0.0001 &&
+                        <button className="btn-prim text-xs py-1.5" disabled={rodando} onClick={() => decidirBaixarDesc(item)}><FilePlus2 size={13} /> Lançar Diferença Desconto ({fmt(r2(soma - Number(item.valor_banco)))})</button>}
                       {/* [04/12/2026] banco maior que os titulos (so receber): quita os titulos e a diferenca vira adiantamento de cliente (sql/60) */}
                       {item.tipo === 'R' && Number(item.valor_banco) - soma > 0.005 && <div className="w-full flex flex-wrap items-center gap-2">
                         <DifCliente opcoes={clientesDe((item.candidatos || []).filter(c => sel.has(c.lancto)).map(c => ({ id: c.agn_id, nome: c.agn_nome })))} valor={difCli[item.id]} onEscolher={c => setDifCli(x => ({ ...x, [item.id]: c }))} />
@@ -756,7 +781,7 @@ export default function BaixarConciliar() {
       {modal?.tipo === 'encargos' && <EncargosModal modal={modal} setModal={setModal} onSalvar={salvarEncargos} />}
       {modal?.tipo === 'pedido' && <EncargosModal modal={modal} setModal={setModal} pedido onPedir={pedirLiberacao} rodando={rodando} />}
       {modal?.tipo === 'buscar' && <BuscaTitulos item={modal.item} conta={conta} usados={new Set(itens.filter(i => i.id !== modal.item.id).flatMap(i => (i.titulos || []).map(t => t.lancto)))}
-        onUsar={sel => usarTitulos(modal.item, sel)} onUsarDif={sel => usarTitulos(modal.item, sel, true)} onConciliar={movs => { const it = modal.item; setModal(null); conciliarEscolhidos(it, movs); }} onClose={() => setModal(null)} />}
+        onUsar={sel => usarTitulos(modal.item, sel)} onUsarDif={sel => usarTitulos(modal.item, sel, 'adto')} onUsarDesc={sel => usarTitulos(modal.item, sel, 'desc')} onConciliar={movs => { const it = modal.item; setModal(null); conciliarEscolhidos(it, movs); }} onClose={() => setModal(null)} />}
       {modal?.tipo === 'lancar' && <LancarModal modal={modal} setModal={setModal} onUsar={usarLanc} conta={conta} />}
       {modal?.tipo === 'ignorar' && (
         <Modal titulo="Ignorar esta linha do extrato?" onClose={() => setModal(null)} acoes={<><button className="btn-ghost" onClick={() => setModal(null)}>Voltar</button><button className="btn-prim" disabled={rodando || !modal.motivo.trim()} onClick={() => ignorar(modal.item, modal.motivo.trim())}>Ignorar</button></>}>
@@ -874,7 +899,7 @@ function LancarModal({ modal, setModal, onUsar, conta }) {
 // nome diferente) e "títulos bloqueados aparecem mas com a informação de bloqueado e a caixa de seleção desligada até que seja aprovado".
 // [30/11/2026] + "Já baixados no Mega: só conciliar" (Alexandre): lançamentos da conta já feitos e não conciliados, achados pelo título que
 // baixaram. Marcar título em aberto e marcar lançamento se excluem: ou baixa, ou só concilia. Conciliar exige a soma = valor do banco.
-function BuscaTitulos({ item, conta, usados, onUsar, onUsarDif, onConciliar, onClose }) {
+function BuscaTitulos({ item, conta, usados, onUsar, onUsarDif, onUsarDesc, onConciliar, onClose }) {
   const pagar = item.tipo === 'P', banco = r2(item.valor_banco);
   const [f, setF] = useState({ venc_ini: somaDias(item.data, -5), venc_fim: somaDias(item.data, 5), nome: '', doc: '', fil: '', modo: 'qualquer', valor: '', vmax: '' });
   const [lista, setLista] = useState(null);
@@ -911,14 +936,15 @@ function BuscaTitulos({ item, conta, usados, onUsar, onUsarDif, onConciliar, onC
     else setAviso(`Nenhuma combinação de até 6 títulos da lista soma ${fmt(banco)}. Ajuste os filtros ou marque à mão.`);
   }
   const enter = e => { if (e.key === 'Enter') filtrar(); };
-  const txtDif = Math.abs(dif) < 0.005 ? 'fecha com o banco' : dif > 0 ? `faltam ${fmt(dif)} (vira juros no último título: edite ou peça liberação${pagar ? '' : '; ou use "Lançar Diferença Adto"'})` : `sobram ${fmt(-dif)} (o último título fica com saldo)`;
+  const txtDif = Math.abs(dif) < 0.005 ? 'fecha com o banco' : dif > 0 ? `faltam ${fmt(dif)} (vira juros no último título: edite ou peça liberação${pagar ? '' : '; ou use "Lançar Diferença Adto"'})` : `sobram ${fmt(-dif)} (o último título fica com saldo${!pagar && -dif <= 0.99 + 0.0001 ? '; ou use "Lançar Diferença Desconto"' : ''})`;
   return (
     <Modal largura="max-w-4xl" titulo={`Buscar no contas a ${pagar ? 'pagar' : 'receber'}`} onClose={onClose} acoes={<>
       <button className="btn-ghost mr-auto" disabled={carregando || (!marcaveis.length && !(baixados || []).length)} onClick={acharCombinacao}><Sparkles size={15} /> Achar combinação</button>
       <button className="btn-ghost" onClick={onClose}>Cancelar</button>
       {selB.size > 0
         ? <button className="btn-prim" disabled={!fechaB} title={fechaB ? '' : 'A soma dos lançamentos marcados tem que ser igual ao valor do banco'} onClick={() => onConciliar([...selB.values()])}><Link2 size={15} /> Conciliar com {selB.size > 1 ? `estes ${selB.size} lançamentos` : 'este lançamento'}</button>
-        : <>{!pagar && sel.size > 0 && dif > 0.005 && onUsarDif && <button className="btn-ghost" title="Quita os títulos e a sobra do banco vira adiantamento de cliente (ação 704), conciliado junto" onClick={() => onUsarDif([...sel.values()])}><FilePlus2 size={15} /> Usar e Lançar Diferença Adto ({fmt(dif)})</button>}
+        : <>{!pagar && sel.size > 0 && dif < -0.005 && -dif <= 0.99 + 0.0001 && onUsarDesc && <button className="btn-ghost" title="Quita os títulos e a falta (até R$ 0,99) vira desconto na ação 608 Desconto Concedido" onClick={() => onUsarDesc([...sel.values()])}><FilePlus2 size={15} /> Usar e Lançar Diferença Desconto ({fmt(-dif)})</button>}
+          {!pagar && sel.size > 0 && dif > 0.005 && onUsarDif && <button className="btn-ghost" title="Quita os títulos e a sobra do banco vira adiantamento de cliente (ação 704), conciliado junto" onClick={() => onUsarDif([...sel.values()])}><FilePlus2 size={15} /> Usar e Lançar Diferença Adto ({fmt(dif)})</button>}
           <button className="btn-prim" disabled={!sel.size} onClick={() => onUsar([...sel.values()])}><CheckCircle2 size={15} /> Usar {sel.size > 1 ? `estes ${sel.size} títulos` : 'este título'}</button></>}
     </>}>
       <div className="text-xs text-gray-400 flex flex-wrap gap-x-4">

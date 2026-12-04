@@ -7,6 +7,7 @@ import { useNavigate } from 'react-router-dom';
 import { Wallet, Users, Gauge, Clock, CalendarClock, Building2, ListChecks, Activity, AlertTriangle, Scale } from 'lucide-react';
 import { api } from '../../api/client';
 import { CLASSE_COR } from '../credito/CarteiraCredito.jsx';
+import ModalAnalitico, { ResumoExecutivo } from './ModalAnalitico.jsx';
 
 const fmt  = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtK = v => Number(v || 0).toLocaleString('pt-BR', { notation: 'compact', maximumFractionDigits: 1 });
@@ -30,6 +31,8 @@ export default function PainelPagamentos() {
   const [p, setP] = useState(null);
   const [busy, setBusy] = useState(true);
   const [erro, setErro] = useState('');
+  const [modal, setModal] = useState(null);   // { tipo, chave }
+  const abre = (tipo, chave) => setModal({ tipo, chave });
 
   useEffect(() => {
     setBusy(true); setErro('');
@@ -63,25 +66,28 @@ export default function PainelPagamentos() {
        <button className="btn-ghost" onClick={() => nav('/pagamentos/ajuda')} title="Como funciona o score de fornecedor">? Ajuda</button>
       </div>
 
+      <ResumoExecutivo paragrafos={p.resumo} />
+
       {/* KPIs */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
         <Kpi icon={<Wallet size={15} />} label="Compromisso da semana" value={fmtK(k.vl_semana)}
-             sub={`${fmt(k.vl_vencido)} vencido + ${fmt(k.av7)} em 7 dias`} color="rose" />
+             sub={`${fmt(k.vl_vencido)} vencido + ${fmt(k.av7)} em 7 dias`} color="rose" onClick={() => abre('semana')} />
         <Kpi icon={<AlertTriangle size={15} />} label="Vencido real" value={`${k.pct_vencido}%`}
-             sub={`${fmt(k.vl_vencido)} de ${fmt(k.vl_total)}`} color="rose" />
+             sub={`${fmt(k.vl_vencido)} de ${fmt(k.vl_total)}`} color="rose" onClick={() => abre('vencido')} />
         <Kpi icon={<CalendarClock size={15} />} label="A vencer 30 dias" value={fmtK(k.av30)}
-             sub={`${fmtK(k.av60)} em 31–60 · ${fmtK(k.av90)} em 61–90`} color="prim" />
+             sub={`${fmtK(k.av60)} em 31–60 · ${fmtK(k.av90)} em 61–90`} color="prim" onClick={() => abre('av30')} />
         <Kpi icon={<Users size={15} />} label="Fornecedores" value={fmtN(k.qt_fornecedores)}
-             sub={`${fmtN(k.qt_com_vencido)} com vencido · ${fmtN(k.qt_prorrogados)} títulos prorrogados`} color="acc" />
+             sub={`${fmtN(k.qt_com_vencido)} com vencido · ${fmtN(k.qt_prorrogados)} títulos prorrogados`} color="acc" onClick={() => nav('/pagamentos/carteira')} />
         <Kpi icon={<Clock size={15} />} label="Pago no prazo (12 m)" value={`${k.pct_prazo_12m}%`}
-             sub={`${fmtK(k.pago_12m)} pagos · atraso médio ${fmtN(k.atraso_medio_12m)}d`} color={k.pct_prazo_12m >= 85 ? 'prim' : 'rose'} />
+             sub={`${fmtK(k.pago_12m)} pagos · atraso médio ${fmtN(k.atraso_medio_12m)}d`} color={k.pct_prazo_12m >= 85 ? 'prim' : 'rose'}
+             onClick={() => abre('mes', p.pagamentos_mes[p.pagamentos_mes.length - 1]?.mes)} />
         <Kpi icon={<Gauge size={15} />} label="Score médio" value={fmtN(k.score_medio)}
-             sub="0–1000 · maior = mais atenção · A ≥ 450" color="acc" />
+             sub="0–1000 · maior = mais atenção · A ≥ 450" color="acc" onClick={() => nav('/pagamentos/ajuda')} />
       </div>
 
       {/* Fora do real: nao reconhecidos + grupo */}
       <div className="grid md:grid-cols-2 gap-5">
-        <div className="card p-4 border-l-4 border-amber-500">
+        <div className="card p-4 border-l-4 border-amber-500 cursor-pointer hover:bg-ink-700/40" onClick={() => abre('nr')} title="ver os títulos">
           <div className="text-sm font-semibold text-amber-300 mb-1">Títulos não reconhecidos (fora do real)</div>
           <div className="text-2xl font-bold font-mono text-amber-200">{fmt(k.vl_nr)}</div>
           <div className="text-xs text-gray-400 mt-1">
@@ -89,7 +95,7 @@ export default function PainelPagamentos() {
             Precisam de revisão ou expurgo pelo financeiro — decisão da diretoria (proposta de 04/12/2026, item 1).
           </div>
         </div>
-        <div className="card p-4 border-l-4 border-sky-500">
+        <div className="card p-4 border-l-4 border-sky-500 cursor-pointer hover:bg-ink-700/40" onClick={() => abre('grupo')} title="ver os títulos">
           <div className="text-sm font-semibold text-sky-300 mb-1">Empresas do grupo (fora das médias)</div>
           <div className="text-2xl font-bold font-mono text-sky-200">{fmt(p.grupo.vl_total)}</div>
           <div className="text-xs text-gray-400 mt-1">
@@ -105,9 +111,9 @@ export default function PainelPagamentos() {
           <span className="ml-auto text-xs text-gray-500">recebimento = contas a receber de clientes externos (módulo de crédito)</span>
         </div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-center">
-          {[['Desembolso 7 dias', cx.desembolso_7, 'text-rose-300'], ['Recebimento 7 dias', cx.recebimento_7, 'text-emerald-300'],
-            ['Desembolso 30 dias', cx.desembolso_30, 'text-rose-300'], ['Recebimento 30 dias', cx.recebimento_30, 'text-emerald-300']].map(([l, v, c]) => (
-            <div key={l} className="bg-ink-900 rounded p-3">
+          {[['Desembolso 7 dias', cx.desembolso_7, 'text-rose-300', 'desembolso7'], ['Recebimento 7 dias', cx.recebimento_7, 'text-emerald-300', 'recebimento7'],
+            ['Desembolso 30 dias', cx.desembolso_30, 'text-rose-300', 'desembolso30'], ['Recebimento 30 dias', cx.recebimento_30, 'text-emerald-300', 'recebimento30']].map(([l, v, c, tp]) => (
+            <div key={l} className="bg-ink-900 rounded p-3 cursor-pointer hover:bg-ink-700/60" onClick={() => abre(tp)} title="ver os títulos">
               <div className="text-xs text-gray-500">{l}</div>
               <div className={`text-lg font-bold font-mono mt-1 ${c}`}>{fmt(v)}</div>
             </div>
@@ -124,10 +130,10 @@ export default function PainelPagamentos() {
         <div className="card p-4">
           <div className="text-sm font-semibold text-prim-400 mb-3">Aging do vencido real</div>
           <div className="space-y-2">
-            {[['1 a 30 dias', p.aging.d1_30, 'bg-amber-500'], ['31 a 60 dias', p.aging.d31_60, 'bg-orange-500'],
-              ['61 a 90 dias', p.aging.d61_90, 'bg-rose-500'], ['91 a 180 dias', p.aging.d91_180, 'bg-rose-600'],
-              ['mais de 180 dias', p.aging.d180p, 'bg-rose-800']].map(([l, v, bg]) => (
-              <div key={l}>
+            {[['1 a 30 dias', p.aging.d1_30, 'bg-amber-500', 'd1_30'], ['31 a 60 dias', p.aging.d31_60, 'bg-orange-500', 'd31_60'],
+              ['61 a 90 dias', p.aging.d61_90, 'bg-rose-500', 'd61_90'], ['91 a 180 dias', p.aging.d91_180, 'bg-rose-600', 'd91_180'],
+              ['mais de 180 dias', p.aging.d180p, 'bg-rose-800', 'd180p']].map(([l, v, bg, tp]) => (
+              <div key={l} className="cursor-pointer hover:bg-ink-700/40 rounded px-1" onClick={() => abre(tp)} title="ver os títulos">
                 <div className="flex justify-between text-xs text-gray-400"><span>{l}</span><span className="font-mono text-gray-300">{fmt(v)}</span></div>
                 <div className="h-2.5 bg-ink-700 rounded overflow-hidden mt-0.5"><div className={`h-full ${bg}`} style={{ width: `${(v / agMax) * 100}%` }} /></div>
               </div>
@@ -146,7 +152,7 @@ export default function PainelPagamentos() {
           </div>
           <div className="space-y-1">
             {['A','B','C','D','E'].map(c => (
-              <div key={c} className="flex items-center gap-2 text-xs">
+              <div key={c} className="flex items-center gap-2 text-xs cursor-pointer hover:bg-ink-700/40 rounded px-1" onClick={() => nav(`/pagamentos/carteira?classe=${c}`)} title="ver os fornecedores da classe">
                 <span className={`w-6 text-center rounded font-bold ${CLASSE_COR[c] || 'bg-ink-700 text-gray-400'}`}>{c}</span>
                 <span className="text-gray-300">{fmtN(p.por_classe[c]?.qt || 0)} fornecedor(es)</span>
                 <span className="text-gray-500 ml-auto font-mono">{fmt(p.por_classe[c]?.vl_vencido || 0)} vencido</span>
@@ -175,7 +181,7 @@ export default function PainelPagamentos() {
           <div className="text-sm font-semibold text-prim-400 mb-3 flex items-center gap-1.5"><CalendarClock size={16} /> Desembolso previsto por semana (a vencer, real)</div>
           <div className="space-y-1.5">
             {p.forecast.semanas.map(s => (
-              <div key={s.semana} className="flex items-center gap-2 text-xs">
+              <div key={s.semana} className="flex items-center gap-2 text-xs cursor-pointer hover:bg-ink-700/40 rounded px-1" onClick={() => abre('semana_n', s.semana)} title="ver os títulos">
                 <span className="w-16 text-gray-400">semana {s.semana}</span>
                 <div className="flex-1 h-2.5 bg-ink-700 rounded overflow-hidden"><div className="h-full bg-prim-500" style={{ width: `${(s.vl / semMax) * 100}%` }} /></div>
                 <span className="font-mono text-gray-300 w-28 text-right">{fmt(s.vl)}</span>
@@ -188,7 +194,7 @@ export default function PainelPagamentos() {
           <div className="text-sm font-semibold text-prim-400 mb-3">Pagamentos realizados por mês (12 meses)</div>
           <div className="space-y-1.5">
             {p.pagamentos_mes.map(m => (
-              <div key={m.mes} className="flex items-center gap-2 text-xs">
+              <div key={m.mes} className="flex items-center gap-2 text-xs cursor-pointer hover:bg-ink-700/40 rounded px-1" onClick={() => abre('mes', m.mes)} title="ver os pagamentos">
                 <span className="w-12 text-gray-400">{MES(m.mes)}</span>
                 <div className="flex-1 h-2.5 bg-ink-700 rounded overflow-hidden"><div className="h-full bg-emerald-500" style={{ width: `${(m.vl / mesMax) * 100}%` }} /></div>
                 <span className="font-mono text-gray-300 w-28 text-right">{fmt(m.vl)}</span>
@@ -218,11 +224,11 @@ export default function PainelPagamentos() {
             </thead>
             <tbody>
               {p.por_filial.map(f => (
-                <tr key={f.fil_id} className="border-t border-ink-700 hover:bg-ink-800/40">
+                <tr key={f.fil_id} className="border-t border-ink-700 hover:bg-ink-800/40 cursor-pointer" onClick={() => abre('filial', f.fil_id)} title="ver os títulos da filial">
                   <td className="p-2 pl-4 font-mono text-gray-200">{f.fil_id}</td>
                   <td className="p-2 text-right font-mono text-gray-300">{fmtN(f.qt_fornecedores)}</td>
                   <td className="p-2 text-right font-mono text-gray-400">{fmt(f.vl_total)}</td>
-                  <td className="p-2 text-right font-mono text-rose-300 font-semibold">{fmt(f.vl_vencido)}</td>
+                  <td className="p-2 text-right font-mono text-rose-300 font-semibold hover:underline" onClick={e => { e.stopPropagation(); abre('filial_vencido', f.fil_id); }}>{fmt(f.vl_vencido)}</td>
                   <td className="p-2">
                     <div className="flex items-center gap-2">
                       <div className="flex-1 h-2 bg-ink-700 rounded overflow-hidden">
@@ -234,7 +240,7 @@ export default function PainelPagamentos() {
                   <td className="p-2 text-right font-mono text-xs text-amber-400">{f.aging.d31_60 ? fmtK(f.aging.d31_60) : '—'}</td>
                   <td className="p-2 text-right font-mono text-xs text-orange-400">{f.aging.d61_90 ? fmtK(f.aging.d61_90) : '—'}</td>
                   <td className="p-2 text-right font-mono text-xs text-rose-400 font-bold">{f.aging.d90p ? fmtK(f.aging.d90p) : '—'}</td>
-                  <td className="p-2 pr-4 text-right font-mono text-xs text-amber-300">{f.vl_nr ? fmtK(f.vl_nr) : '—'}</td>
+                  <td className="p-2 pr-4 text-right font-mono text-xs text-amber-300 hover:underline" onClick={e => { e.stopPropagation(); abre('filial_nr', f.fil_id); }}>{f.vl_nr ? fmtK(f.vl_nr) : '—'}</td>
                 </tr>
               ))}
               {p.por_filial.length === 0 && <tr><td colSpan={9} className="p-6 text-center text-gray-500">Sem dados por filial.</td></tr>}
@@ -263,15 +269,16 @@ export default function PainelPagamentos() {
           </tbody>
         </table>
       </div>
+      {modal && <ModalAnalitico tipo={modal.tipo} chave={modal.chave} onClose={() => setModal(null)} />}
     </div>
   );
 }
 
-function Kpi({ icon, label, value, sub, color = 'prim' }) {
+function Kpi({ icon, label, value, sub, color = 'prim', onClick }) {
   const map = { prim: { border: 'border-prim-500', text: 'text-prim-400' }, acc: { border: 'border-acc-500', text: 'text-acc-500' }, rose: { border: 'border-rose-500', text: 'text-rose-400' } };
   const c = map[color] || map.prim;
   return (
-    <div className={`kpi border-l-4 ${c.border}`}>
+    <div className={`kpi border-l-4 ${c.border} ${onClick ? 'cursor-pointer hover:bg-ink-700/40' : ''}`} onClick={onClick} title={onClick ? 'clique para ver o detalhe' : undefined}>
       <div className="kpi-label flex items-center gap-1 text-xs">{icon} {label}</div>
       <div className={`kpi-value ${c.text}`}>{value}</div>
       {sub && <div className="text-[11px] text-gray-500 mt-0.5">{sub}</div>}

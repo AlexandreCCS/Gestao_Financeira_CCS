@@ -173,6 +173,7 @@ export const api = {
   pagFornecedor: (agn) => req(`/pagamentos/fornecedor/${agn}`),
   pagParametros: ()    => req('/pagamentos/parametros'),
   pagExemplo:    ()    => req('/pagamentos/exemplo'),
+  pagAnalitico:  (tipo, chave) => req(`/pagamentos/analitico?tipo=${encodeURIComponent(tipo)}${chave != null ? `&chave=${encodeURIComponent(chave)}` : ''}`),
   pagSalvarParametros: (parametros) => req('/pagamentos/parametros', { method: 'PUT', body: JSON.stringify({ parametros }) }),
 
   // [10/07/2026 - Alexandre Carvalho] liberacao de data de baixa

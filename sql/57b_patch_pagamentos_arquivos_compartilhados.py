@@ -23,7 +23,8 @@ patch('web/src/main.jsx', [
 patch('web/src/api/client.js', [
   ("  creditoPainel:     ()    => req('/credito/painel'),\n",
    "  // [04/12/2026 - Alexandre Carvalho] inteligencia de pagamentos (contas a pagar)\n  pagPainel:     ()    => req('/pagamentos/painel'),\n  pagCarteira:   ()    => req('/pagamentos/carteira'),\n  pagFornecedor: (agn) => req(`/pagamentos/fornecedor/${agn}`),\n  pagParametros: ()    => req('/pagamentos/parametros'),\n  pagSalvarParametros: (parametros) => req('/pagamentos/parametros', { method: 'PUT', body: JSON.stringify({ parametros }) }),\n", "pagPainel:"),
-  ("  pagParametros: ()    => req('/pagamentos/parametros'),\n", "  pagExemplo:    ()    => req('/pagamentos/exemplo'),\n", "pagExemplo:")])
+  ("  pagParametros: ()    => req('/pagamentos/parametros'),\n", "  pagExemplo:    ()    => req('/pagamentos/exemplo'),\n", "pagExemplo:"),
+  ("  pagExemplo:    ()    => req('/pagamentos/exemplo'),\n", "  pagAnalitico:  (tipo, chave) => req(`/pagamentos/analitico?tipo=${encodeURIComponent(tipo)}${chave != null ? `&chave=${encodeURIComponent(chave)}` : ''}`),\n", "pagAnalitico:")])
 patch('api/src/server.js', [
   ("import creditoRoutes       from './routes/credito.js';\n",
    "// [04/12/2026 - Alexandre Carvalho] Inteligencia de Pagamentos (contas a pagar; sql/57)\nimport pagamentosRoutes    from './routes/pagamentos.js';\n", "pagamentosRoutes    from"),

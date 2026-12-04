@@ -2,11 +2,12 @@
 // Grid de todos os fornecedores pontuados (score 0-1000 + classe A-E = prioridade/atencao),
 // saldo real, vencido, a vencer, comportamento da Quality com ele. Linha abre a Ficha. Excel.
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { FileSpreadsheet, Search, Gauge, AlertTriangle, SlidersHorizontal, Wallet } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { api, getSession } from '../../api/client';
 import { ClasseBadge } from '../credito/CarteiraCredito.jsx';
+import { ResumoExecutivo } from './ModalAnalitico.jsx';
 
 const fmt  = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN = v => Number(v || 0).toLocaleString('pt-BR');
@@ -27,12 +28,13 @@ const FAIXAS = ['todas', 'A', 'B', 'C', 'D', 'E'];
 
 export default function CarteiraFornecedores() {
   const nav = useNavigate();
+  const [sp] = useSearchParams();
   const isAdmin = getSession()?.user?.perm === 'A';
   const [resp, setResp] = useState(null);
   const [busy, setBusy] = useState(true);
   const [erro, setErro] = useState('');
   const [busca, setBusca] = useState('');
-  const [classe, setClasse] = useState('todas');
+  const [classe, setClasse] = useState(['A','B','C','D','E'].includes(sp.get('classe')) ? sp.get('classe') : 'todas');
   const [soComSaldo, setSoComSaldo] = useState(true);
   const [incluirGrupo, setIncluirGrupo] = useState(false);
   const [ordem, setOrdem] = useState('score');
@@ -89,6 +91,8 @@ export default function CarteiraFornecedores() {
       </div>
 
       {erro && <div className="bg-red-900/40 text-red-200 text-sm rounded p-3">{erro}</div>}
+
+      <ResumoExecutivo paragrafos={resp?.resumo} />
 
       {kpi && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">

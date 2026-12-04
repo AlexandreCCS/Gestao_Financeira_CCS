@@ -18,6 +18,8 @@ async function adminOnly(req, reply) {
 }
 const num = v => Number(v || 0);
 const pct = (a, b) => b > 0 ? Math.round(a / b * 1000) / 10 : 0;
+const fmtR = v => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const qsafeN = v => { const n = parseInt(v, 10); return Number.isInteger(n) ? n : null; };
 
 // whitelist interna do grupo (mesma lista do sql/57 e do modulo de credito)
 const GRUPO = `(0,1,9,10,20,30,40,90,100,200,300,400,401,402,403,404,450,460,500,501,502,503,504,550,560,570,600,700,710,800,900,950,960,970,999,21574,21704,21703)`;
@@ -130,8 +132,21 @@ export default async function pagamentosRoutes(app) {
       semanas.push({ semana: i + 1, vl: num(r?.VL), qt: num(r?.QT) });
     }
     const av7 = num(k.AV7), av30 = num(k.AV30);
+    // [04/12/2026] resumo executivo (regras, sem IA): frases curtas que explicam os numeros
+    const resumo = [];
+    resumo.push(`O contas a pagar real de terceiros (títulos reconhecidos) é ${fmtR(vlTotal)} em ${num(k.QT_FORN)} fornecedores. Desse valor, ${fmtR(vlVenc)} (${pct(vlVenc, vlTotal)}%) já venceu e ${fmtR(num(k.VL_AVENCER))} está a vencer.`);
+    resumo.push(`O compromisso da semana é ${fmtR(vlVenc + av7)}: o vencido mais ${fmtR(av7)} que vence em 7 dias. Nos próximos 30 dias o desembolso previsto é ${fmtR(vlVenc + av30)} contra ${fmtR(num(rec.J30))} de recebimento previsto de clientes externos${num(rec.J30) - (vlVenc + av30) >= 0 ? ', com folga de ' : ', um descoberto de '}${fmtR(Math.abs(num(rec.J30) - (vlVenc + av30)))}.`);
+    const d180 = num(k.D180P), agingTot = num(k.D1_30) + num(k.D31_60) + num(k.D61_90) + num(k.D91_180) + d180;
+    if (agingTot > 0) resumo.push(`Do vencido real, ${fmtR(d180)} (${pct(d180, agingTot)}%) tem mais de 180 dias e ${fmtR(num(k.D1_30))} venceu nos últimos 30 dias. Vencido antigo em volume indica títulos que precisam de decisão, não de caixa.`);
+    resumo.push(`Fora do real: ${fmtR(num(k.VL_NR))} em ${num(k.QT_NR)} títulos não reconhecidos (sem documento confirmado) e ${fmtR(num(g.VL_TOTAL))} de empresas do próprio grupo. Esses dois blocos não entram nos indicadores.`);
+    resumo.push(`Nos últimos 12 meses a Quality pagou ${fmtR(num(pg.VL))} em ${num(pg.QT)} títulos, ${Math.round(num(pg.PCT) * 1000) / 10}% deles até o vencimento, com atraso médio de ${Math.round(num(pg.ATRASO) * 10) / 10} dias. ${num(k.QT_PRORROG)} títulos em aberto já foram prorrogados.`);
+    const top = topR[0];
+    if (top) resumo.push(`Maior credor vencido: ${top.FORN} com ${fmtR(num(top.SALDO_VENCIDO))} vencidos (maior atraso ${num(top.MAIOR_ATRASO_DIAS)} dias). Os 10 maiores credores concentram ${fmtR(topR.reduce((x, r) => x + num(r.SALDO_VENCIDO), 0))} do vencido.`);
+    const cA = porClasse.A?.qt || 0, cB = porClasse.B?.qt || 0;
+    resumo.push(`${cA + cB} fornecedores estão nas classes A e B (mais atenção: dependência, exposição ou atraso da Quality com eles), somando ${fmtR((porClasse.A?.vl_vencido || 0) + (porClasse.B?.vl_vencido || 0))} vencidos. Clique em qualquer número para ver os títulos ou fornecedores por trás dele.`);
     return {
       snap_dt: k.SNAP_DT || null,
+      resumo,
       kpi: {
         qt_fornecedores: num(k.QT_FORN), qt_com_vencido: num(k.QT_COM_VENCIDO),
         vl_total: vlTotal, vl_vencido: vlVenc, vl_avencer: num(k.VL_AVENCER),
@@ -213,8 +228,17 @@ export default async function pagamentosRoutes(app) {
     const terc = fornecedores.filter(f => !f.grupo && f.saldo_total > 0);
     const porClasse = {};
     for (const f of terc) { const c = f.classe || '?'; porClasse[c] = porClasse[c] || { qt: 0, vl_vencido: 0, vl_total: 0 }; porClasse[c].qt++; porClasse[c].vl_vencido += f.saldo_vencido; porClasse[c].vl_total += f.saldo_total; }
+    const resumoC = [];
+    { const vlT = terc.reduce((x, f) => x + f.saldo_total, 0), vlV = terc.reduce((x, f) => x + f.saldo_vencido, 0);
+      const ab = terc.filter(f => f.classe === 'A' || f.classe === 'B'); const abV = ab.reduce((x, f) => x + f.saldo_vencido, 0);
+      const semAlt = terc.filter(f => f.qt_itens_excl > 0); const nr = terc.filter(f => f.saldo_nr > 0);
+      const cgcN = terc.filter(f => f.status_cgc && f.status_cgc !== 'C');
+      resumoC.push(`${terc.length} fornecedores terceiros têm saldo reconhecido em aberto: ${fmtR(vlT)}, dos quais ${fmtR(vlV)} vencidos. O score vai de 0 a 1000 e mede atenção (dependência, exposição, atraso da Quality, condições e cadastro), não risco de calote.`);
+      resumoC.push(`${ab.length} fornecedores estão nas classes A e B e concentram ${fmtR(abV)} do vencido. ${semAlt.length} fornecedores vendem pelo menos um item sem fornecedor alternativo nos últimos 24 meses.`);
+      resumoC.push(`${nr.length} fornecedores têm títulos não reconhecidos além do saldo real e ${cgcN.length} estão com CNPJ não validado no cadastro do Mega. Clique na linha para abrir a ficha completa; os filtros e o Excel respeitam a lista exibida.`); }
     return {
       total: fornecedores.length,
+      resumo: resumoC,
       kpi: {
         qt_fornecedores: terc.length,
         vl_total: terc.reduce((s, f) => s + f.saldo_total, 0),
@@ -315,8 +339,21 @@ export default async function pagamentosRoutes(app) {
     ]);
     if (!scoreR.length) { const e = new Error('fornecedor sem score'); e.statusCode = 404; throw e; }
     const s = scoreR[0], c = cartR[0] || {}, ad = adtR[0] || {};
+    const resumoF = [];
+    { const nome = s.FORN || `Fornecedor ${agn}`;
+      resumoF.push(`${nome} está na classe ${s.CLASSE || '—'} com score ${s.SCORE ?? '—'}. Saldo real em aberto de ${fmtR(num(c.SALDO_TOTAL))} em ${num(c.QT_TIT)} títulos, ${fmtR(num(c.SALDO_VENCIDO))} vencidos${num(c.MAIOR_ATRASO) > 0 ? ` (maior atraso ${num(c.MAIOR_ATRASO)} dias)` : ''}, ${fmtR(num(c.AV30))} vencendo em 30 dias.`);
+      if (num(s.VL_COMPRAS_12M) > 0) resumoF.push(`Nos últimos 12 meses a Quality comprou ${fmtR(num(s.VL_COMPRAS_12M))} deste fornecedor (${Math.round(num(s.SHARE_COMPRAS) * 1000) / 10}% das compras) em ${num(s.QT_PED_12M)} pedidos; ${num(s.QT_ITENS_EXCL)} dos ${num(s.QT_ITENS_12M)} itens não têm fornecedor alternativo.`);
+      else resumoF.push('Sem pedidos de compra nos últimos 12 meses; a dependência foi estimada pela participação nos pagamentos.');
+      if (num(s.QT_PAG_12M) > 0) resumoF.push(`A Quality pagou ${fmtR(num(s.VL_PAGO_12M))} em ${num(s.QT_PAG_12M)} títulos, ${Math.round(num(s.PCT_PRAZO_12M) * 1000) / 10}% até o vencimento, atraso médio de ${Math.round(num(s.ATRASO_MEDIO_12M) * 10) / 10} dias; juros/multa ${fmtR(num(s.VL_JUROS_12M))} e descontos obtidos ${fmtR(num(s.VL_DESC_12M))}.`);
+      const sinais = [];
+      if ((s.AGN_CH_STATUSCGC || '') !== 'C') sinais.push('CNPJ não validado no cadastro');
+      if (num(c.SALDO_NR) > 0) sinais.push(`${fmtR(num(c.SALDO_NR))} em títulos não reconhecidos`);
+      if (num(ad.VL) > 0) sinais.push(`${fmtR(num(ad.VL))} de crédito/adiantamento disponível para abater`);
+      if (!s.DT_ATU_CAD) sinais.push('cadastro nunca atualizado');
+      resumoF.push(sinais.length ? `Atenção: ${sinais.join('; ')}.` : 'Sem sinais cadastrais ou de crédito a destacar.'); }
     return {
       agn_id: agn, fornecedor: s.FORN || `Fornecedor ${agn}`, fantasia: s.AGN_ST_FANTASIA || '',
+      resumo: resumoF,
       grupo: false,
       score: s.SCORE != null ? num(s.SCORE) : null, classe: s.CLASSE || null, dt_calculo: s.DT_CALC || null,
       componentes: { dependencia: num(s.C_DEPENDENCIA), exposicao: num(s.C_EXPOSICAO), comportamento: num(s.C_COMPORTAMENTO),
@@ -359,6 +396,92 @@ export default async function pagamentosRoutes(app) {
         valor: num(r.VALOR), saldo: num(r.SALDO), dias_atraso: num(r.DIAS), reconhecido: r.REC === 'S', hist: r.HIST || ''
       }))
     };
+  });
+
+  // [04/12/2026] Modal analitico: os titulos (ou fornecedores/pagamentos) por tras de cada numero do painel.
+  // tipo = fatia; chave = complemento (filial, semana, classe, mes). Dominio fechado: nada do request entra no SQL sem validacao.
+  app.get('/pagamentos/analitico', guard, async (req) => {
+    const tipo = String(req.query?.tipo || ''); const chave = String(req.query?.chave || '');
+    const DV = `TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO))`;
+    const REAL = `C.SALDO_EM_ABERTO > 0 AND NVL(C.MOV_BO_TITRECONHECIDO,'N') = 'S' AND C.AGN_IN_CODIGO NOT IN ${GRUPO}`;
+    const fat = {
+      vencido:     { t: 'Vencido real',                 w: `${REAL} AND ${DV} < TRUNC(SYSDATE)` },
+      semana:      { t: 'Compromisso da semana',        w: `${REAL} AND ${DV} < TRUNC(SYSDATE) + 7` },
+      av7:         { t: 'A vencer em 7 dias',           w: `${REAL} AND ${DV} >= TRUNC(SYSDATE) AND ${DV} < TRUNC(SYSDATE) + 7` },
+      av30:        { t: 'A vencer em 30 dias',          w: `${REAL} AND ${DV} >= TRUNC(SYSDATE) AND ${DV} < TRUNC(SYSDATE) + 30` },
+      av60:        { t: 'A vencer de 31 a 60 dias',     w: `${REAL} AND ${DV} >= TRUNC(SYSDATE) + 30 AND ${DV} < TRUNC(SYSDATE) + 60` },
+      av90:        { t: 'A vencer de 61 a 90 dias',     w: `${REAL} AND ${DV} >= TRUNC(SYSDATE) + 60 AND ${DV} < TRUNC(SYSDATE) + 90` },
+      desembolso30:{ t: 'Desembolso dos próximos 30 dias (vencido + a vencer)', w: `${REAL} AND ${DV} < TRUNC(SYSDATE) + 30` },
+      desembolso7: { t: 'Desembolso dos próximos 7 dias (vencido + a vencer)',  w: `${REAL} AND ${DV} < TRUNC(SYSDATE) + 7` },
+      d1_30:       { t: 'Vencido de 1 a 30 dias',       w: `${REAL} AND ${DV} < TRUNC(SYSDATE) AND TRUNC(SYSDATE) - ${DV} <= 30` },
+      d31_60:      { t: 'Vencido de 31 a 60 dias',      w: `${REAL} AND TRUNC(SYSDATE) - ${DV} BETWEEN 31 AND 60` },
+      d61_90:      { t: 'Vencido de 61 a 90 dias',      w: `${REAL} AND TRUNC(SYSDATE) - ${DV} BETWEEN 61 AND 90` },
+      d91_180:     { t: 'Vencido de 91 a 180 dias',     w: `${REAL} AND TRUNC(SYSDATE) - ${DV} BETWEEN 91 AND 180` },
+      d180p:       { t: 'Vencido há mais de 180 dias',  w: `${REAL} AND TRUNC(SYSDATE) - ${DV} > 180` },
+      d90p:        { t: 'Vencido há mais de 90 dias',   w: `${REAL} AND TRUNC(SYSDATE) - ${DV} > 90` },
+      prorrogados: { t: 'Títulos prorrogados em aberto', w: `${REAL} AND C.MOV_DT_PRORROGADO IS NOT NULL AND TRUNC(C.MOV_DT_PRORROGADO) <> TRUNC(C.MOV_DT_VENCTO)` },
+      nr:          { t: 'Títulos não reconhecidos (terceiros)', w: `C.SALDO_EM_ABERTO > 0 AND NVL(C.MOV_BO_TITRECONHECIDO,'N') = 'N' AND C.AGN_IN_CODIGO NOT IN ${GRUPO}` },
+      grupo:       { t: 'Títulos de empresas do grupo',  w: `C.SALDO_EM_ABERTO > 0 AND C.AGN_IN_CODIGO IN ${GRUPO}` },
+      real:        { t: 'Contas a pagar real em aberto', w: REAL },
+      fornecedor:  { t: 'Títulos em aberto do fornecedor', w: `C.SALDO_EM_ABERTO > 0 AND C.AGN_IN_CODIGO = ${qsafeN(chave) ?? -1}` }
+    };
+    let where = null, titulo = '';
+    if (fat[tipo]) { where = fat[tipo].w; titulo = fat[tipo].t; }
+    else if (tipo === 'filial') { const f = qsafeN(chave); if (f == null) throw Object.assign(new Error('filial invalida'), { statusCode: 400 }); where = `${REAL} AND C.FIL_IN_CODIGO = ${f}`; titulo = `Contas a pagar real da filial ${f}`; }
+    else if (tipo === 'filial_vencido') { const f = qsafeN(chave); if (f == null) throw Object.assign(new Error('filial invalida'), { statusCode: 400 }); where = `${REAL} AND C.FIL_IN_CODIGO = ${f} AND ${DV} < TRUNC(SYSDATE)`; titulo = `Vencido real da filial ${f}`; }
+    else if (tipo === 'filial_nr') { const f = qsafeN(chave); if (f == null) throw Object.assign(new Error('filial invalida'), { statusCode: 400 }); where = `C.SALDO_EM_ABERTO > 0 AND NVL(C.MOV_BO_TITRECONHECIDO,'N') = 'N' AND C.AGN_IN_CODIGO NOT IN ${GRUPO} AND C.FIL_IN_CODIGO = ${f}`; titulo = `Não reconhecidos da filial ${f}`; }
+    else if (tipo === 'semana_n') { const n = qsafeN(chave); if (n == null || n < 1 || n > 8) throw Object.assign(new Error('semana invalida'), { statusCode: 400 }); where = `${REAL} AND ${DV} >= TRUNC(SYSDATE) + ${(n - 1) * 7} AND ${DV} < TRUNC(SYSDATE) + ${n * 7}`; titulo = `Desembolso previsto na semana ${n}`; }
+    else if (tipo === 'mes') {
+      if (!/^\d{4}-\d{2}$/.test(chave)) throw Object.assign(new Error('mes invalido'), { statusCode: 400 });
+      const rows = await megaQuery(`
+        SELECT * FROM (
+          SELECT TO_CHAR(B.MOV_DT_DATADOCTO,'YYYY-MM-DD') AS DT, B.MOV_RE_VALOR AS VALOR, T.AGN_IN_CODIGO AS AGN, ${NOME} AS FORN,
+                 T.MOV_ST_DOCUMENTO AS DOC, T.MOV_ST_PARCELA AS PARC, T.FIL_IN_CODIGO AS FIL,
+                 TO_CHAR(NVL(T.MOV_DT_PRORROGADO,T.MOV_DT_VENCTO),'YYYY-MM-DD') AS VENCTO,
+                 TRUNC(B.MOV_DT_DATADOCTO) - TRUNC(NVL(T.MOV_DT_PRORROGADO,T.MOV_DT_VENCTO)) AS ATRASO, SUBSTR(NVL(B.MOV_ST_COMPLHIST,''),1,50) AS HIST
+            FROM MEGA.FIN_REFERENCIAFIN R, MEGA.FIN_MOVIMENTO B, MEGA.FIN_MOVIMENTO T, MEGA.GLO_AGENTES G
+           WHERE R.REF_ST_TIPO = 'BXCPA' AND B.MOV_IN_NUMLANCTO = R.MOV_IN_NUMLANCTO AND T.MOV_IN_NUMLANCTO = R.REF_MOV_IN_NUMLANCTO
+             AND G.AGN_IN_CODIGO (+) = T.AGN_IN_CODIGO
+             AND TO_CHAR(B.MOV_DT_DATADOCTO,'YYYY-MM') = '${chave}'
+           ORDER BY B.MOV_DT_DATADOCTO DESC, B.MOV_RE_VALOR DESC
+        ) WHERE ROWNUM <= 3000`);
+      return { titulo: `Pagamentos realizados em ${chave.split('-').reverse().join('/')}`, tipo: 'pagamentos', total: rows.reduce((x, r) => x + num(r.VALOR), 0), qt: rows.length,
+        linhas: rows.map(r => ({ data: r.DT, valor: num(r.VALOR), agn_id: num(r.AGN), fornecedor: r.FORN || `Fornecedor ${r.AGN}`, documento: r.DOC, parcela: r.PARC, fil_id: num(r.FIL), vencto: r.VENCTO, atraso: num(r.ATRASO), hist: r.HIST || '' })) };
+    }
+    else if (tipo === 'recebimento7' || tipo === 'recebimento30') {
+      const dias = tipo === 'recebimento7' ? 7 : 30;
+      const rows = await megaQuery(`
+        SELECT * FROM (
+          SELECT C.AGN_IN_CODIGO AS AGN, NVL(G.AGN_ST_NOME, G.AGN_ST_FANTASIA) AS CLI, C.MOV_ST_DOCUMENTO AS DOC, C.MOV_ST_PARCELA AS PARC, C.FIL_IN_CODIGO AS FIL,
+                 TO_CHAR(C.MOV_DT_PRORROGADO,'YYYY-MM-DD') AS VENCTO, C.SALDO_EM_ABERTO AS SALDO, C.TPD_ST_CODIGO AS TPD
+            FROM MEGA.FIN_VW_CONTASRECEBER C, MEGA.GLO_AGENTES G,
+                 (SELECT AGN_IN_CODIGO, CH_INTERNO, CH_GRUPO_ISENTO FROM MEGA.CCS_TB_GFIN_CARTEIRA_SNAP
+                   WHERE SNAP_DT = (SELECT MAX(SNAP_DT) FROM MEGA.CCS_TB_GFIN_CARTEIRA_SNAP)) X
+           WHERE X.AGN_IN_CODIGO (+) = C.AGN_IN_CODIGO AND G.AGN_IN_CODIGO (+) = C.AGN_IN_CODIGO
+             AND C.SALDO_EM_ABERTO > 0 AND C.TPD_ST_CODIGO NOT IN ('PDV')
+             AND NVL(X.CH_INTERNO,'N') = 'N' AND NVL(X.CH_GRUPO_ISENTO,'N') = 'N'
+             AND C.MOV_DT_PRORROGADO >= TRUNC(SYSDATE) AND C.MOV_DT_PRORROGADO < TRUNC(SYSDATE) + ${dias}
+           ORDER BY C.MOV_DT_PRORROGADO, C.SALDO_EM_ABERTO DESC
+        ) WHERE ROWNUM <= 3000`);
+      return { titulo: `Recebimento previsto em ${dias} dias (clientes externos)`, tipo: 'recebimento', total: rows.reduce((x, r) => x + num(r.SALDO), 0), qt: rows.length,
+        linhas: rows.map(r => ({ agn_id: num(r.AGN), cliente: r.CLI || `Cliente ${r.AGN}`, documento: r.DOC, parcela: r.PARC, fil_id: num(r.FIL), vencto: r.VENCTO, saldo: num(r.SALDO), tipo: r.TPD })) };
+    }
+    else throw Object.assign(new Error('tipo invalido'), { statusCode: 400 });
+
+    const rows = await megaQuery(`
+      SELECT * FROM (
+        SELECT C.MOV_IN_NUMLANCTO AS LANCTO, C.AGN_IN_CODIGO AS AGN, ${NOME} AS FORN, C.MOV_ST_DOCUMENTO AS DOC, C.MOV_ST_PARCELA AS PARC, C.TPD_ST_CODIGO AS TPD,
+               C.FIL_IN_CODIGO AS FIL, TO_CHAR(C.MOV_DT_VENCTO,'YYYY-MM-DD') AS VENCTO, TO_CHAR(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO),'YYYY-MM-DD') AS PRORROGADO,
+               C.MOV_RE_VALOR AS VALOR, C.SALDO_EM_ABERTO AS SALDO, TRUNC(SYSDATE) - ${DV} AS DIAS, NVL(C.MOV_BO_TITRECONHECIDO,'N') AS REC,
+               SUBSTR(NVL(C.MOV_ST_COMPLHIST,''),1,50) AS HIST, SC.CLASSE, SC.SCORE
+          FROM MEGA.FIN_VW_CONTASPAGAR C, MEGA.GLO_AGENTES G, MEGA.CCS_TB_GFIN_FORN_SCORE SC
+         WHERE ${where}
+           AND G.AGN_IN_CODIGO (+) = C.AGN_IN_CODIGO AND SC.AGN_IN_CODIGO (+) = C.AGN_IN_CODIGO
+         ORDER BY C.SALDO_EM_ABERTO DESC
+      ) WHERE ROWNUM <= 3000`);
+    return { titulo, tipo: 'titulos', total: rows.reduce((x, r) => x + num(r.SALDO), 0), qt: rows.length,
+      linhas: rows.map(r => ({ lancto: num(r.LANCTO), agn_id: num(r.AGN), fornecedor: r.FORN || `Fornecedor ${r.AGN}`, documento: r.DOC, parcela: r.PARC, tipo: r.TPD, fil_id: num(r.FIL),
+        vencto: r.VENCTO, prorrogado: r.PRORROGADO, valor: num(r.VALOR), saldo: num(r.SALDO), dias_atraso: num(r.DIAS), reconhecido: r.REC === 'S', hist: r.HIST || '', classe: r.CLASSE || null, score: r.SCORE != null ? num(r.SCORE) : null })) };
   });
 
   // [04/12/2026] Fornecedor aleatorio para o exemplo da tela de Ajuda: terceiro, com saldo, compras e pagamentos

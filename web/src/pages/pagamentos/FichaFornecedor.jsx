@@ -7,6 +7,7 @@ import { ArrowLeft, Gauge, Wallet, Clock, Coins, AlertTriangle } from 'lucide-re
 import { api } from '../../api/client';
 import { ClasseBadge } from '../credito/CarteiraCredito.jsx';
 import { ScoreBarPag } from './CarteiraFornecedores.jsx';
+import ModalAnalitico, { ResumoExecutivo } from './ModalAnalitico.jsx';
 
 const fmt  = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN = v => Number(v || 0).toLocaleString('pt-BR');
@@ -27,6 +28,7 @@ export default function FichaFornecedor() {
   const nav = useNavigate();
   const [f, setF] = useState(null);
   const [erro, setErro] = useState('');
+  const [modal, setModal] = useState(false);
   useEffect(() => { setF(null); setErro(''); api.pagFornecedor(agn).then(setF).catch(e => setErro(e.message || 'Erro ao carregar a ficha')); }, [agn]);
 
   if (erro) return <div className="p-6"><div className="bg-red-900/40 text-red-200 text-sm rounded p-3">{erro}</div></div>;
@@ -45,7 +47,9 @@ export default function FichaFornecedor() {
         </div>
       </div>
 
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+      <ResumoExecutivo paragrafos={f.resumo} titulo="Resumo executivo do fornecedor" />
+
+      <div className="grid grid-cols-2 md:grid-cols-4 gap-4" onClick={() => setModal(true)} title="clique para ver os títulos em modal analítico" style={{ cursor: 'pointer' }}>
         <Kpi icon={<Gauge size={16} />} label="Score" value={f.score ?? '—'} sub="0–1000 · maior = mais atenção" color="acc" />
         <Kpi icon={<Wallet size={16} />} label="Saldo real" value={fmt(c.saldo_total)} sub={`${fmtN(c.qt_tit)} título(s) · ${fmt(c.av30)} em 30 dias`} color="prim" />
         <Kpi icon={<AlertTriangle size={16} />} label="Vencido" value={fmt(c.saldo_vencido)} sub={`${fmtN(c.qt_vencidos)} título(s) · maior atraso ${fmtN(c.maior_atraso)}d`} color="rose" />
@@ -200,6 +204,7 @@ export default function FichaFornecedor() {
               <td className="p-2 pr-4 text-xs text-gray-500">{u.hist}</td></tr>))}
             {pg.ultimos.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-gray-500">Sem pagamentos no período.</td></tr>}</tbody></table>
       </div>
+      {modal && <ModalAnalitico tipo="fornecedor" chave={f.agn_id} onClose={() => setModal(false)} />}
     </div>
   );
 }

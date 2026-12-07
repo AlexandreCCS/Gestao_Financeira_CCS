@@ -331,8 +331,11 @@ export default async function chequesRoutes(app) {
       megaQuery(`SELECT ${COLS} FROM MEGA.CCS_VW_GFIN_CHQ V WHERE V.SEQ = ${seq}`),
       megaQuery(`SELECT O.CUSO_IN_CODIGO ID, SUBSTR(O.CUSO_ST_OCORRENCIA, 1, 300) TEXTO, TO_CHAR(O.CUSO_DT_DATA,'YYYY-MM-DD HH24:MI') DT, O.CUSO_RE_VALOR VALOR, O.CUSO_ST_TPCONTA TPCONTA,
                          O.MOV_IN_NUMLANCTO TITULO, O.MOV_IN_NUMLANCTO_REF REF, O.CHEQR_IN_CTRLBAIXAREC CTRL_REC, O.CHEQR_IN_CTRLBAIXAPAG CTRL_PAG, O.CHEQ_ST_ESTORNO ESTORNO,
-                         TO_CHAR(O.CUSO_DT_CHEQUE,'YYYY-MM-DD') DT_CHEQUE
-                    FROM MEGA.CUS_FIN_CHEQUESCRE_OCO O WHERE O.CUS_IN_SEQUENCIA = ${seq} ORDER BY O.CUSO_IN_CODIGO`),
+                         TO_CHAR(O.CUSO_DT_CHEQUE,'YYYY-MM-DD') DT_CHEQUE,
+                         (SELECT MAX(M.FIL_IN_CODIGO) KEEP (DENSE_RANK FIRST ORDER BY CASE WHEN M.ORG_IN_CODIGO = O.ORG_IN_CODIGO THEN 0 ELSE 1 END) FROM MEGA.FIN_MOVIMENTO M
+                           WHERE M.MOV_IN_NUMLANCTO = O.MOV_IN_NUMLANCTO AND INSTR(O.CUSO_ST_OCORRENCIA, TRIM(M.MOV_ST_DOCUMENTO) || '-' || TRIM(M.MOV_ST_PARCELA)) > 0) FIL
+                    FROM MEGA.CUS_FIN_CHEQUESCRE_OCO O WHERE O.CUS_IN_SEQUENCIA = ${seq} ORDER BY O.CUSO_IN_CODIGO`),   // [07/12/2026] FIL: filial do titulo (tela Devolucao). O repasse a fornecedor pode estar em OUTRA org (OCO da org 20 -> AP da org 30 fil 570):
+                    // acha pelo lancamento + doc-parcela do texto, preferindo a mesma org (numero de lancamento repete entre orgs)
       megaQuery(`SELECT L.LOG_IN_CODIGO ID, L.LOG_ST_ACAO ACAO, L.LOG_CH_STATUS ST, TO_CHAR(L.LOG_DT_INCLUSAO,'YYYY-MM-DD HH24:MI') DT, L.USU_ST_LOGIN LOGIN, L.LOG_RE_VALOR VALOR,
                          SUBSTR(L.LOG_ST_MENSAGEM, 1, 300) MSG, SUBSTR(L.LOG_ST_DETALHE, 1, 600) DET, L.LOTE_IN_CODIGO LOTE
                     FROM MEGA.CCS_TB_GFIN_CHQ_LOG L WHERE L.CUS_IN_SEQUENCIA = ${seq} ORDER BY L.LOG_IN_CODIGO DESC`),
@@ -347,7 +350,7 @@ export default async function chequesRoutes(app) {
     return {
       cheque: mapa(chq[0]),
       ocorrencias: oco.map(r => ({ id: num(r.ID), texto: r.TEXTO || '', dt: r.DT, valor: num(r.VALOR), tpconta: r.TPCONTA || '', titulo: r.TITULO ? num(r.TITULO) : null, ref: r.REF ? num(r.REF) : null,
-                                   ctrl: num(r.CTRL_REC) || num(r.CTRL_PAG) || null, estorno: r.ESTORNO === 'S', dt_cheque: r.DT_CHEQUE || null })),
+                                   ctrl: num(r.CTRL_REC) || num(r.CTRL_PAG) || null, estorno: r.ESTORNO === 'S', dt_cheque: r.DT_CHEQUE || null, fil: r.FIL ? num(r.FIL) : null })),
       logs: logs.map(r => ({ id: num(r.ID), acao: r.ACAO, status: r.ST, dt: r.DT, login: r.LOGIN || '', valor: num(r.VALOR), mensagem: r.MSG || '', detalhe: r.DET || '', lote: r.LOTE ? num(r.LOTE) : null })),
       log_mega: logMega.map(r => ({ op: r.OP, dt: r.DT, de: r.DE || null, para: r.PARA || null, usu: r.USU ? num(r.USU) : null })),
       deposito: dep[0] ? { lote: num(dep[0].LOTE), conta: num(dep[0].CTA), conta_nome: dep[0].CTA_NOME || '', data: dep[0].DT || null, status: dep[0].ST || '', login: dep[0].LOGIN || '' } : null,

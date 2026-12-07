@@ -39,6 +39,12 @@ import LiberacaoEncargos from './pages/baixas/LiberacaoEncargos.jsx';
 import CalculadoraJuros from './pages/baixas/CalculadoraJuros.jsx';   // [26/11/2026] baixa parcial no Mega: Valor da Baixa pelo valor pago
 import ConciliacaoPix from './pages/baixas/ConciliacaoPix.jsx';       // [27/11/2026 - Ronaldo Fajan] conta PIX I conciliada pelo comprovante
 import BiFaturamento from './pages/bi/Faturamento.jsx';
+// [02/12/2026 - Alexandre Carvalho] modulo Cheques (customizacao do Mega no Gestor, sql/52)
+import Cheques from './pages/cheques/Cheques.jsx';
+import PainelCheques from './pages/cheques/PainelCheques.jsx';
+import BaixaCheques from './pages/cheques/BaixaCheques.jsx';   // [02/12/2026] F2 baixar CR / F3 pagar CP com cheque (mesma tela, tipo R/P)
+import DepositosCheques from './pages/cheques/DepositosCheques.jsx';   // [02/12/2026] F4 lotes de deposito em conta propria
+import DevolucoesCheques from './pages/cheques/DevolucoesCheques.jsx'; // [02/12/2026] F5 devolucao, reapresentacao e reabertura do titulo
 // [30/10/2026 - Alexandre Carvalho] Frete > 2a aprovacao (fluxo novo do frete)
 import AprovacaoFrete from './pages/frete/AprovacaoFrete.jsx';
 import Shell         from './components/Shell.jsx';
@@ -128,6 +134,13 @@ createRoot(document.getElementById('root')).render(
       <Route path="/frete/aprovacao" element={<Protect modulo="FRETE"><AprovacaoFrete /></Protect>} />
       {/* [23/09/2026 - Alexandre Carvalho] BI Fechamento do grupo */}
       <Route path="/bi/faturamento" element={<Protect modulo="BI_FECHAMENTO"><BiFaturamento /></Protect>} />
+      {/* [02/12/2026 - Alexandre Carvalho] modulo Cheques: permissao propria CHEQUES (sql/52) */}
+      <Route path="/cheques"        element={<Protect modulo="CHEQUES"><Cheques /></Protect>} />
+      <Route path="/cheques/painel" element={<Protect modulo="CHEQUES"><PainelCheques /></Protect>} />
+      <Route path="/cheques/baixar-cr" element={<Protect modulo="CHEQUES"><BaixaCheques tipo="R" /></Protect>} />
+      <Route path="/cheques/pagar-cp"  element={<Protect modulo="CHEQUES"><BaixaCheques tipo="P" /></Protect>} />
+      <Route path="/cheques/depositos" element={<Protect modulo="CHEQUES"><DepositosCheques /></Protect>} />
+      <Route path="/cheques/devolucoes" element={<Protect modulo="CHEQUES"><DevolucoesCheques /></Protect>} />
       <Route path="/admin"        element={<Protect adminOnly><AdminUsuarios /></Protect>} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

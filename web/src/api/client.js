@@ -302,5 +302,24 @@ export const api = {
     return res.json();
   },
   bxcComprovanteUrl: (id) => `/api/bxc/comprovante/${id}`,
-  bxcRoboRodar: () => req('/bxc/robo/rodar', { method: 'POST' })
+  bxcRoboRodar: () => req('/bxc/robo/rodar', { method: 'POST' }),
+  // [02/12/2026 - Alexandre Carvalho] Cheques no Gestor (modulo CHEQUES, sql/52): cadastro, consulta e posicao
+  chqFiltros: () => req('/cheques/filtros'),
+  chqLista: (params) => req(`/cheques?${new URLSearchParams(Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v != null && v !== '')))}`),
+  chqPainel: (params) => req(`/cheques/painel?${new URLSearchParams(Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v != null && v !== '')))}`),
+  chqAgentes: (q, tau) => req(`/cheques/agentes?q=${encodeURIComponent(q || '')}${tau ? `&tau=${tau}` : ''}`),
+  chqTitulos: (params) => req(`/cheques/titulos?${new URLSearchParams(Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v != null && v !== '')))}`),
+  chqBaixa: (body) => req('/cheques/baixa', { method: 'POST', body: JSON.stringify(body) }),
+  chqBaixas: (tipo, dias) => req(`/cheques/baixas?tipo=${tipo}${dias ? `&dias=${dias}` : ''}`),
+  chqContas: () => req('/cheques/contas'),
+  chqLotes: (dias) => req(`/cheques/lotes${dias ? `?dias=${dias}` : ''}`),
+  chqLote: (id) => req(`/cheques/lotes/${id}`),
+  chqLoteCriar: (body) => req('/cheques/lotes', { method: 'POST', body: JSON.stringify(body) }),
+  chqLoteDesfazer: (id, motivo) => req(`/cheques/lotes/${id}`, { method: 'DELETE', body: JSON.stringify({ motivo }) }),
+  chqDevolucao: (body) => req('/cheques/devolucao', { method: 'POST', body: JSON.stringify(body) }),
+  chqDevolucoes: (dias) => req(`/cheques/devolucoes${dias ? `?dias=${dias}` : ''}`),
+  chqDetalhe: (seq) => req(`/cheques/${seq}`),
+  chqIncluir: (body) => req('/cheques', { method: 'POST', body: JSON.stringify(body) }),
+  chqAlterar: (seq, body) => req(`/cheques/${seq}`, { method: 'PUT', body: JSON.stringify(body) }),
+  chqExcluir: (seq, motivo) => req(`/cheques/${seq}`, { method: 'DELETE', body: JSON.stringify({ motivo }) }),
 };

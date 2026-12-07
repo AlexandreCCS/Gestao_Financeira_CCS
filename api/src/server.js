@@ -41,6 +41,8 @@ import conciliacaoBancariaRoutes from './routes/conciliacaoBancaria.js';
 import conciliacaoCartaoRoutes from './routes/conciliacaoCartao.js';
 // [27/11/2026 - Ronaldo Fajan] Conciliacao PIX I: lancamentos das contas PIX conciliados pelo comprovante (sql/46)
 import conciliacaoPixRoutes from './routes/conciliacaoPix.js';
+// [02/12/2026 - Alexandre Carvalho] Cheques no Gestor (customizacao "Cadastro de Cheque" do Mega; sql/52)
+import chequesRoutes from './routes/cheques.js';
 
 const app = Fastify({
   logger: { level: process.env.LOG_LEVEL || 'info' },
@@ -99,6 +101,7 @@ await app.register(baixarConciliarRoutes);
 await app.register(conciliacaoBancariaRoutes);
 await app.register(conciliacaoCartaoRoutes);
 await app.register(conciliacaoPixRoutes);
+await app.register(chequesRoutes);
 
 const port = parseInt(process.env.PORT || '3000', 10);
 app.listen({ host: '0.0.0.0', port })

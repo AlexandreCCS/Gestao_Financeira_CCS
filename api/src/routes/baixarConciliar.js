@@ -388,12 +388,12 @@ export const difUteis = (a, b, uteis) => {
 async function deparas() {
   const rows = await megaQuery(`SELECT DEP_IN_CODIGO ID, BAN_IN_NUMERO BCO, CTA_AGN_IN_CODIGO CTA, TPD_ST_CODIGO TPD, DEP_ST_HIST_LIKE HL, DEP_CH_NATUREZA NAT, ACAO_IN_CODIGO ACAO, AGN_IN_CODIGO AGN,
       TPD_FIN_ST_CODIGO TPDF, CLA_IDE_ST_CODIGO CIDE, CLA_IN_REDUZIDO CLA, CCF_IDE_ST_CODIGO KIDE, CCF_IN_REDUZIDO CCF, PRO_IDE_ST_CODIGO PIDE, PRO_IN_REDUZIDO PRO, DEP_ST_HISTORICO HIST,
-      DEP_CH_AUTO AUTO, DEP_RE_TETO TETO, DEP_CH_ATIVO ATIVO, TO_CHAR(DEP_DT_ALTERACAO,'YYYY-MM-DD HH24:MI') EM, DEP_ST_USU USU,
+      DEP_CH_AUTO AUTO, DEP_RE_TETO TETO, DEP_CH_ATIVO ATIVO, NVL(DEP_CH_MODO,'A') MODO, TPD_TIT_ST_CODIGO TPDT, ACAO_TIT_IN_CODIGO ACAOT, TO_CHAR(DEP_DT_ALTERACAO,'YYYY-MM-DD HH24:MI') EM, DEP_ST_USU USU,
       (SELECT SUBSTR(MAX(A.AGN_ST_NOME),1,50) FROM MEGA.GLO_AGENTES A WHERE A.AGN_TAB_IN_CODIGO = 53 AND A.AGN_IN_CODIGO = D.AGN_IN_CODIGO) AGN_NOME
     FROM MEGA.CCS_TB_GFIN_BXC_DEPARA D ORDER BY D.DEP_CH_ATIVO DESC, D.TPD_ST_CODIGO, D.DEP_IN_CODIGO`);
   return rows.map(r => ({ id: num(r.ID), banco: num(r.BCO) || null, conta: num(r.CTA) || null, tpd: r.TPD, hist_like: r.HL || '', natureza: r.NAT, acao: num(r.ACAO), agn_id: num(r.AGN) || null, agn_nome: r.AGN_NOME || '',
     tpd_fin: r.TPDF || '', cla_ide: r.CIDE || '1', classe: r.CLA ? num(r.CLA) : null, ccf_ide: r.KIDE || '1', ccusto: r.CCF ? num(r.CCF) : null, pro_ide: r.PIDE || '9', projeto: r.PRO ? num(r.PRO) : null,
-    historico: r.HIST || '', auto: r.AUTO === 'S', teto: num(r.TETO) || null, ativo: r.ATIVO === 'S', alterado_em: r.EM || '', alterado_por: r.USU || '',
+    historico: r.HIST || '', auto: r.AUTO === 'S', teto: num(r.TETO) || null, ativo: r.ATIVO === 'S', modo: r.MODO || 'A', tpd_tit: r.TPDT || 'DESDIVS', acao_tit: num(r.ACAOT) || 503, alterado_em: r.EM || '', alterado_por: r.USU || '',
     // apelidos usados pela tela de configuracao e pelo cartao do item
     agente: num(r.AGN) || null, classe_ide: r.CIDE || '1', ccusto_ide: r.KIDE || '1', descricao: r.HIST || `${r.TPD} ${r.NAT === 'D' ? 'saida' : 'entrada'} (acao ${r.ACAO})` }));
 }
@@ -658,16 +658,39 @@ export async function motor(agn, filtro = {}) {
     //    INFORMATIVOS vinha antes do de-para e REND/IR/IOF do lote da aplicacao caiam em titulos a pagar (ICMS "fecha com encargos").
     const aplic = INFORMATIVOS.has(l.tpd) || loteAplicacao(l);
     // 2) de-para: movimento real
-    const dep = depAtivos.find(d => (!aplic || d.hist_like) && d.tpd === l.tpd && d.natureza === l.nat && (!d.banco || d.banco === l.banco) && (!d.conta || d.conta === conta.agn_id) && (!d.hist_like || l.hist.toUpperCase().includes(d.hist_like.toUpperCase())));
+    // [07/12/2026] conta de loja: de-para do modo titulo (AP ao banco) so com "historico contem" ou conta especifica. O de-para 3 generico (TARBANC)
+    // e da industria; nas lojas so a tarifa da maquininha (de-para 23, MAQUININHA, desmarcado) e lancada pelo Gestor, pedido do Alexandre.
+    const depOk = d => !(conta.loja && d.modo === 'T' && !d.hist_like && !d.conta);
+    const dep = depAtivos.find(d => depOk(d) && (!aplic || d.hist_like) && d.tpd === l.tpd && d.natureza === l.nat && (!d.banco || d.banco === l.banco) && (!d.conta || d.conta === conta.agn_id) && (!d.hist_like || l.hist.toUpperCase().includes(d.hist_like.toUpperCase())));
     const pushDep = () => { const ok = !!dep.classe && (dep.agn_id || conta.agn_banco);
       itens.push({ ...it, situacao: ok ? 'real' : 'decidir', tipo: 'A', confianca: ok ? 'alta' : 'baixa', depara: dep, selecionado: ok && dep.auto,
-        motivo: ok ? `${dep.historico || dep.tpd}: lanca ${dep.acao === 710 ? 'saida' : 'entrada'} avulsa na classe ${dep.classe} e concilia` : 'De-para sem classe financeira ou sem agente contraparte: configure em Baixar e conciliar > Configuracao' }); };
+        motivo: !ok ? 'De-para sem classe financeira ou sem agente contraparte: configure em Baixar e conciliar > Configuracao'
+        : dep.modo === 'T' ? `${dep.historico || dep.tpd}: gera titulo a pagar ${dep.acao_tit} (${dep.tpd_tit}) ao banco ${dep.agn_id || conta.agn_banco} na classe ${dep.classe} / CC ${dep.ccusto}, baixa e concilia`
+        : `${dep.historico || dep.tpd}: lanca ${dep.acao === 710 ? 'saida' : 'entrada'} avulsa na classe ${dep.classe} e concilia` }); };
+    // [07/12/2026] modo titulo (tarifa da maquininha nas lojas): se ja existe AP em aberto ao banco, na filial da linha, com o mesmo saldo, baixa
+    // ESSA AP e concilia em vez de gerar outra. Caso 403 em 02/12: APs manuais de 43,80 / 87,00 / 2,65 ao 4678 abertas e as linhas do banco pendentes.
+    const apDoBanco = (d = dep) => {
+      if (!d || d.modo !== 'T' || l.nat !== 'D') return null;
+      const agnB = d.agn_id || conta.agn_banco, fil = l.fil || conta.fil_id;
+      if (!agnB) return null;
+      return candP.filter(t => !t.usado && t.agn_id === agnB && (!fil || t.fil_id === fil) && Math.abs(t.saldo - l.vl) < 0.005)
+        .sort((a, b) => Math.abs(dias(a.venc, l.data)) - Math.abs(dias(b.venc, l.data)))[0] || null;
+    };
+    const pushDepOuAp = () => {
+      const t = apDoBanco();
+      if (!t) return pushDep();
+      t.usado = true; l.casada = true;
+      const atraso = Math.max(0, dias(l.data, t.venc));
+      itens.push({ ...it, situacao: 'pronto', tipo: 'P', confianca: 'media', selecionado: false, ap_existente: true,
+        titulos: [tituloSaida(t, { valor: t.saldo, juros: 0, multa: 0, desconto: 0, atraso }, Math.abs(dias(t.venc, l.data)))],
+        motivo: `${dep.historico || dep.tpd}: ja existe titulo a pagar ${t.doc || t.lancto} de ${t.venc} ao banco com o mesmo valor: baixa esse titulo e concilia (nao gera outro)` });
+    };
     // [03/12/2026] Quality 04/11: "TAR MANUT CONTA" 87,00 e "TAR PIX QR LIQ" com o PGTOM ja lancado pela tela do Mega (1657/1659) apareciam so como
     // "lancar pelo de-para" (e o robo, com de-para automatico, lancaria DE NOVO). O de-para vinha antes do passo 3 e nunca olhava o Mega.
     // Agora: se ha lancamento pendente no Mega com o mesmo valor e natureza na janela, segue para o passo 3 (conciliar); o de-para so lanca
     // quando nao ha nada no Mega. Se o passo 3 nao ficar com o par (outra linha mais perto), volta para o de-para (nunca cai em titulos).
     const depJaNoMega = dep && movs.some(m => !m.usado && m.nat === (l.nat === 'D' ? 'C' : 'D') && Math.abs(m.vl - l.vl) < 0.005 && Math.abs(dias(m.data, l.data)) <= P.janela);
-    if (dep && !depJaNoMega) { pushDep(); continue; }
+    if (dep && !depJaNoMega) { pushDepOuAp(); continue; }
     if (aplic && !dep) { itens.push({ ...it, situacao: 'informativo', tipo: 'I', confianca: 'alta', motivo: motivoAplic(l) }); continue; }
     // 3) ja existe o lancamento no Mega: so conciliar. [26/10/2026] por NIVEIS (antes: so valor + natureza +-janela, o mais proximo,
     //    marcado e no robo). Nivel 1 = alta (robo); 2 = media (marcado, confirma); 3 = baixa (o usuario escolhe entre os candidatos).
@@ -726,7 +749,21 @@ export async function motor(agn, filtro = {}) {
       }
       continue;
     }
-    if (dep) { pushDep(); continue; }   // [03/12/2026] linha com de-para que o passo 3 nao casou: lancamento pelo de-para, como antes
+    if (dep) { pushDepOuAp(); continue; }   // [03/12/2026] linha com de-para que o passo 3 nao casou: lancamento pelo de-para, como antes
+    // [07/12/2026] tarifa do banco que o de-para do modo titulo NAO cobre (de-para 3 so "MAQUININHA"): nunca cai na busca geral de titulos
+    // (casava a AP de 87,00 da filial 403 nas contas da 401/402/404 e a NF 9,78 da ENTER na tarifa de 9,60, marcada). So AP ao proprio banco
+    // na filial da linha com o mesmo saldo (desmarcada); senao Decidir sem candidatos.
+    const depTar = !dep && l.nat === 'D' ? depAtivos.find(d => d.modo === 'T' && d.tpd === l.tpd && d.natureza === l.nat && (!d.banco || d.banco === l.banco) && (!d.conta || d.conta === conta.agn_id)) : null;
+    if (depTar) {
+      const t = apDoBanco(depTar);
+      if (t) {
+        t.usado = true; l.casada = true;
+        itens.push({ ...it, situacao: 'pronto', tipo: 'P', confianca: 'media', selecionado: false, ap_existente: true,
+          titulos: [tituloSaida(t, { valor: t.saldo, juros: 0, multa: 0, desconto: 0, atraso: Math.max(0, dias(l.data, t.venc)) }, Math.abs(dias(t.venc, l.data)))],
+          motivo: `Tarifa bancaria: titulo a pagar ${t.doc || t.lancto} de ${t.venc} ao banco com o mesmo valor: baixa esse titulo e concilia` });
+      } else itens.push({ ...it, situacao: 'decidir', tipo: 'P', confianca: 'baixa', tarifa: true, motivo: `Tarifa bancaria${conta.loja ? ' em conta de loja (o Gestor so lanca a da maquininha)' : ' fora do de-para'}: sem titulo a pagar ao banco nesta filial com o mesmo valor; lance pelo Mega` });
+      continue;
+    }
     // 4) lote de cobranca: soma das baixas do retorno. [29/10/2026] so baixas COB (antes qualquer entrada do dia: depositos e transferencias
     //    fechavam a soma por coincidencia); o dia inteiro fechado ja saiu no passo 0, aqui sobra o que nao fecha (o usuario confere)
     if (linhaCob(l)) {
@@ -853,7 +890,7 @@ export async function motor(agn, filtro = {}) {
   //    O passo por agente acima so olha agentes com ate 40 titulos na janela (a TALUMI tem 100+). Aqui: so linhas 'decidir' SEM candidato
   //    (nao tira titulo de quem casou), titulos do mesmo agente que vencem ate 1 dia da data do banco, ate 3 titulos e combinacao UNICA no
   //    agente e entre agentes (varias guias pequenas da SEFAZ fecham qualquer valor por coincidencia: ai fica para a busca manual). Media, nunca robo.
-  for (const it of itens.filter(i => i.situacao === 'decidir' && ['P', 'R'].includes(i.tipo) && !i.loja && !i.candidatos.length && !i.movs.length).sort((a, b) => b.valor_banco - a.valor_banco)) {   // [23/11] loja nunca baixa titulo
+  for (const it of itens.filter(i => i.situacao === 'decidir' && ['P', 'R'].includes(i.tipo) && !i.loja && !i.tarifa && !i.candidatos.length && !i.movs.length).sort((a, b) => b.valor_banco - a.valor_banco)) {   // [23/11] loja nunca baixa titulo
     const pool = (it.tipo === 'P' ? candP : candR).filter(t => !t.usado && Math.abs(dias(t.venc, it.data)) <= 1);
     const achados = [];
     for (const g of porAgente(pool)) {

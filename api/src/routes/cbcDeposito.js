@@ -55,6 +55,8 @@ export async function montarDepositos(megaQuery, fil, opc = {}) {
   const tx1 = await megaQuery(`SELECT T.MOV_ST_DOCUMENTO DOC, T.AGN_IN_CODIGO AGN, (SELECT TO_CHAR(TO_DATE(TO_CHAR(MAX(P.PARAM_RE_VALOR)),'YYYYMMDD'),'YYYY-MM-DD') FROM MEGA.CCS_TB_GFIN_PARAM P WHERE P.PARAM_ST_CHAVE = 'CBC_TX1_ATE') ATE
       FROM MEGA.CCS_TB_GFIN_CBC_TX1 T WHERE T.FIL_IN_CODIGO = ${fil}`).catch(() => []);
   const tx1Ate = tx1[0]?.ATE || null, tx1Docs = new Set(tx1.map(x => String(x.DOC)));
+  // [07/12/2026] diferenca de centavos (sql/63): deposito = extrato, mas os 706 somam centavos a mais/menos -> 710 (banco menor) / 711 (banco maior), ate CBC_DIF_MAX
+  const difMax = Number((await megaQuery(`SELECT NVL(MAX(PARAM_RE_VALOR), 0) M FROM MEGA.CCS_TB_GFIN_PARAM WHERE PARAM_ST_CHAVE = 'CBC_DIF_MAX'`).catch(() => []))[0]?.M) || 0;
   const datas = deps.map(d => d.data).sort();
   const ini = opc.ini || datas[0], fim = opc.fim || datas[datas.length - 1];
   // ---------------------------------------------------------------- extrato do Itau: linhas "REDE ..." do estabelecimento da filial
@@ -278,6 +280,25 @@ export async function montarDepositos(megaQuery, fil, opc = {}) {
     else if (decidir) situacao = 'DECIDIR';
     else if (Math.abs(dif) < 0.005 && espalho <= 60) situacao = e ? 'PRONTO' : 'SEM_EXTRATO';
     else situacao = e ? 'DIFERENCA' : 'SEM_EXTRATO';
+    // [07/12/2026] diferenca de centavos (sql/63): so quando a UNICA causa e o centavo (sem tarifa faltante, sem ajuste da Rede no dia, datas na janela)
+    // e ha um titulo de referencia (doc, cliente da 711 e vinculo do Desfazer). dif > 0 = Mega maior = banco menor -> saida 710; dif < 0 -> entrada 711.
+    let difCent = null;
+    if (situacao === 'DIFERENCA' && difMax > 0 && Math.abs(dif) >= 0.005 && Math.abs(dif) <= difMax + 1e-9 && espalho <= 60 && tarifaFalt === 0 && Math.abs(somaParc - valorRede) < 0.005) {
+      let ref = null, peso = -1;
+      g.parcelas.forEach((raw, i) => {
+        const pc = parcelas[i];
+        const t = raw.ms?.[0]?.tit?.lancto ? raw.ms[0].tit : raw.titulo ? { seq: raw.titulo.seq, lancto: raw.titulo.lancto } : null;
+        if (!t || !pc || pc.acao === 'IGNORADA') return;
+        const w = Math.abs(pc.dif || 0) * 1e6 + (pc.liquido || 0);
+        if (w > peso) { peso = w; ref = { tit: `${t.seq}:${t.lancto}`, doc: pc.mega?.docs || raw.titulo?.doc || '', parcela: pc.parcela, nsu: pc.nsu }; }
+      });
+      if (ref) {
+        difCent = { valor: dif, acao: dif > 0 ? 710 : 711, ...ref };
+        motivos.push(dif > 0 ? `diferenca de ${dif.toFixed(2)} (banco menor que o Mega): saida 710 na Rede, classe 468 / CC 311, na conciliacao`
+          : `diferenca de ${(-dif).toFixed(2)} (banco maior que o Mega): entrada 711 no cliente, classe 830 / CC 24, na conciliacao`);
+        situacao = 'PRONTO';
+      } else motivos.push(`diferenca de ${dif.toFixed(2)}: sem titulo de referencia para lancar a diferenca`);
+    }
     if (situacao === 'DIFERENCA' && !motivos.length) motivos.push(`diferenca de ${dif.toFixed(2)} sem causa identificada`);
     if (situacao === 'CONCILIADO') motivos.length = 0;
     if (situacao === 'IGNORADO') { const ig = ignDep.get(g.chave); motivos.length = 0; motivos.push(`ignorado por ${ig.usuario} em ${ig.em}: ${ig.motivo}`); }
@@ -285,8 +306,8 @@ export async function montarDepositos(megaQuery, fil, opc = {}) {
       rede: { valor: valorRede, parcelas: parcelas.length, soma_parcelas: somaParc, status: g.rede.map(d => d.status).join(', ') },
       extrato: e ? { cba: e.cba, conta: e.conta, org: e.org, data: e.data, valor: e.valor, historico: e.historico, status: e.status } : null,
       mega: { movimentos: lista.length, soma: somaMov, a_baixar: somaBaixar, org: lista[0]?.org || e?.org || null, conta: lista[0]?.conta || e?.conta || null },
-      baixas, ajuste_tx1: ajusteTx1, taxa_nao_lancada: taxaNl, janela_conc: Math.max(janela, espalho + 1),
-      dif, tarifa_faltante: tarifaFalt, ajuste_rede: r2(somaParc - valorRede), motivos, parcelas,
+      baixas, ajuste_tx1: ajusteTx1, taxa_nao_lancada: taxaNl, dif_centavos: difCent, janela_conc: Math.max(janela, espalho + 1),
+      dif: difCent ? 0 : dif, tarifa_faltante: tarifaFalt, ajuste_rede: r2(somaParc - valorRede), motivos, parcelas,
       movs: lista.map(m => ({ seq: m.seq, lancto: m.lancto, valor: m.valor, data: m.data, conciliado: m.conciliado })) });
   }
   // linhas REDE do extrato sem deposito importado (periodo do relatorio da Rede nao cobre)

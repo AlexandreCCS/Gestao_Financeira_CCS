@@ -979,8 +979,12 @@ export async function executarTx1(item, ctx) {
   const docs = (item.docs || []).map(d => String(d).replace(/[^0-9A-Za-z]/g, '')).filter(Boolean).join(',');
   // [27/11/2026] taxa da Rede nunca lancada (sql/49): "seq:lancto:valor" do TITULO -> 710 classe 830 / CC 24
   const taxas = (item.taxas || []).map(t => `${num(t.seq)}:${num(t.lancto)}:${f2(t.valor)}`).join(',');
+  // [07/12/2026] diferenca de centavos (sql/63): >0 banco menor (710 na Rede), <0 banco maior (711 no cliente); titulo de referencia "seq:lancto"
+  const dif = Math.round(Number(item.dif || 0) * 100) / 100;
+  const difTit = dif && /^\d+:\d+$/.test(String(item.dif_tit || '')) ? String(item.dif_tit) : null;
+  if (dif && !difTit) return { status: 'X', mensagem: 'Diferenca de centavos sem titulo de referencia.' };
   try {
-    await megaExec(`BEGIN MEGA.CCS_P_GFIN_CBC_TX1('${token}', ${num(item.org)}, ${num(item.cba)}, ${f2(item.valor || 0)}, ${docs ? `'${ascii(docs, 400)}'` : 'NULL'}, '${movs}', ${ctx.usu}, '${ascii(ctx.login, 60)}', '${ctx.origem}', '${ctx.simular ? 'S' : 'N'}', ${taxas ? `'${taxas}'` : 'NULL'}); END;`);
+    await megaExec(`BEGIN MEGA.CCS_P_GFIN_CBC_TX1('${token}', ${num(item.org)}, ${num(item.cba)}, ${f2(item.valor || 0)}, ${docs ? `'${ascii(docs, 400)}'` : 'NULL'}, '${movs}', ${ctx.usu}, '${ascii(ctx.login, 60)}', '${ctx.origem}', '${ctx.simular ? 'S' : 'N'}', ${taxas ? `'${taxas}'` : 'NULL'}${dif ? `, ${dif.toFixed(2)}, '${difTit}'` : ''}); END;`);
     return (await lerLogPorToken(token)) || { status: 'X', mensagem: 'O Mega nao devolveu o resultado deste ajuste.' };
   } catch (e) { return (await lerLogPorToken(token).catch(() => null)) || falhaComunicacao(e, 'o ajuste da taxa e a conciliacao'); }
 }

@@ -7,7 +7,15 @@
    preciso desfazer ele com a devolucao tambem" / "nao esquece que tem que excluir o movimento financeiro de adiantamento".
    Apaga os 3 movimentos (+ MOVFIN, classes, CC, projeto, referencias ADIANT/BAIXAADI, FIN_CHEQUES CHP + FIN_CHEQUESBAIXAS) e a acao-mov,
    e recalcula o saldo da provisao (F_ATUALIZASALDODOCUMENTO). Travas: nao contabilizado, nao conciliado, exatamente esses 3 movimentos,
-   e NENHUMA referencia de fora apontando para eles (= adiantamento ainda nao usado em nota/desconto). Qualquer recusa desfaz tudo.
+   e NENHUMA referencia de fora apontando para eles. Qualquer recusa desfaz tudo.
+   ADIANTAMENTO JA USADO (pedido do Alexandre: "quando esse adiantamento ja foi usado para baixar outra coisa tambem temos que reabrir,
+   deixando no log os numeros e informacoes (ap, cr e filial)"): cada uso e uma acao-mov 511 com MVCPA DESCADI (desconto de adiantamento
+   na duplicata paga) + MVCPA AMORTADI (amortizacao do adiantamento). Medido em 07/12 nos adiantamentos de cheque: 1.065 usos assim
+   (260 nao contabilizados) e 7 em que a duplicata foi lancada e paga com varios adiantamentos na mesma acao-mov (recusa). O uso e apagado
+   (2 movimentos + classes/CC/projeto/referencias + acao-mov) e a duplicata paga com o adiantamento e reaberta (saldo recalculado,
+   observacao no titulo). Uso contabilizado ou misturado com outros movimentos: recusa e manda estornar pelo Mega.
+   LOG: CR, AP (numero CPA_IN_AP), documento-parcela, filial, org, valor e saldo de tudo que foi reaberto (mensagem, DEV_ST_TITULOS,
+   LOG_ST_DETALHE e WhatsApp).
    Depois do 64/65. Reaplicar 55/56/64/65 depois deste apaga a correcao. SO ASCII. ROLLBACK: CCS_TB_BKP_CHQDEV_SRC_07122026 (fonte do 64).
    ===================================================================================================================== */
 CREATE OR REPLACE PROCEDURE MEGA.CCS_P_GFIN_CHQ_DEVOLUCAO (
@@ -32,11 +40,16 @@ CREATE OR REPLACE PROCEDURE MEGA.CCS_P_GFIN_CHQ_DEVOLUCAO (
     /* [03/12/2026] reabertura do contas a pagar (repasse) + aviso no WhatsApp */
     W_PAG CHAR(1) := CASE WHEN UPPER(SUBSTR(NVL(P_REABRE_PAG, 'N'), 1, 1)) = 'S' THEN 'S' ELSE 'N' END;
     W_NREABP NUMBER := 0; W_VREABP NUMBER := 0; W_TITSP VARCHAR2(2000); W_ZCR VARCHAR2(1500); W_ZCP VARCHAR2(1500);
+    W_NREABU NUMBER := 0; W_VREABU NUMBER := 0; W_TITSU VARCHAR2(2000);   -- [07/12/2026 sql/66] duplicatas pagas com o adiantamento do cheque e reabertas
     W_ZAP NUMBER; W_ZMSG VARCHAR2(8000); W_ZLISTA NUMBER; W_ZLIGA NUMBER; W_AGN_NOME VARCHAR2(150);
     /* [2026-12-07 - RONALDO FAJAN] comissao efetivada estornada na reabertura (contra-lancamento negativo TLC 20) */
     W_NCOM NUMBER := 0; W_VCOM NUMBER := 0; W_COMS VARCHAR2(1500);
     E_OCUPADO EXCEPTION; PRAGMA EXCEPTION_INIT(E_OCUPADO, -54);
     FUNCTION VAL(P_V NUMBER) RETURN VARCHAR2 IS BEGIN RETURN TO_CHAR(P_V, 'FM999G999G990D00', 'NLS_NUMERIC_CHARACTERS='',.'''); END;
+    /* [07/12/2026 sql/66] numero da AP como a tela do Mega mostra (FIN_CONTASPAGAR.CPA_IN_AP) */
+    FUNCTION AP_DE(P_ORG NUMBER, P_SEQ NUMBER, P_L NUMBER) RETURN VARCHAR2 IS W NUMBER;
+    BEGIN SELECT MAX(P.CPA_IN_AP) INTO W FROM MEGA.FIN_CONTASPAGAR P WHERE P.ORG_IN_CODIGO = P_ORG AND P.MOV_TAB_IN_CODIGO = 352 AND P.MOV_SEQ_IN_CODIGO = P_SEQ AND P.MOV_IN_NUMLANCTO = P_L;
+          RETURN NVL(TO_CHAR(W), '?'); END;
     PROCEDURE DESATUALIZA(R MEGA.FIN_MOVIMENTO%ROWTYPE) IS
     BEGIN
         FIN_PCK_MOVIMENTO.REFAZENDOFIN := 'S'; FIN_PCK_MOVIMENTO.REFAZENDOORC := 'N'; FIN_PCK_MOVIMENTO.ORCREFAZ := 0;
@@ -214,8 +227,9 @@ BEGIN
                      WHERE ORG_TAB_IN_CODIGO = C_ORG_TAB AND ORG_PAD_IN_CODIGO = C_ORG_PAD AND ORG_IN_CODIGO = TT.ORG_IN_CODIGO AND ORG_TAU_ST_CODIGO = C_ORG_TAU
                        AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = TT.MOV_SEQ_IN_CODIGO AND MOV_IN_NUMLANCTO = TT.MOV_IN_NUMLANCTO;
                     W_NREAB := W_NREAB + 1; W_VREAB := W_VREAB + BX.MOV_RE_VALOR;
-                    W_TITS := SUBSTR(W_TITS || CASE WHEN W_TITS IS NOT NULL THEN ', ' END || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' org ' || TT.ORG_IN_CODIGO || ' (saldo ' || VAL(W_SALDO) || ')', 1, 2000);
-                    W_ZCR := SUBSTR(W_ZCR || CASE WHEN W_ZCR IS NOT NULL THEN ', ' END || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' (R$ ' || VAL(BX.MOV_RE_VALOR) || ')', 1, 1500);
+                    W_TITS := SUBSTR(W_TITS || CASE WHEN W_TITS IS NOT NULL THEN ', ' END || 'CR ' || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' fil ' || TT.FIL_IN_CODIGO || ' org ' || TT.ORG_IN_CODIGO
+                              || ' lanc ' || TT.MOV_IN_NUMLANCTO || ' (R$ ' || VAL(BX.MOV_RE_VALOR) || ', saldo ' || VAL(W_SALDO) || ')', 1, 2000);   -- [07/12/2026 sql/66] filial e lancamento no log
+                    W_ZCR := SUBSTR(W_ZCR || CASE WHEN W_ZCR IS NOT NULL THEN ', ' END || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' fil ' || TT.FIL_IN_CODIGO || ' (R$ ' || VAL(BX.MOV_RE_VALOR) || ')', 1, 1500);
                     /* [2026-12-07] so soma a comissao estornada da parcela que de fato reabriu */
                     IF W_KN > 0 THEN
                         W_NCOM := W_NCOM + W_KN; W_VCOM := W_VCOM + W_KV;
@@ -247,7 +261,7 @@ BEGIN
                            ORDER BY X.CUSO_IN_CODIGO) LOOP
                     DECLARE
                         BX MEGA.FIN_MOVIMENTO%ROWTYPE; TT MEGA.FIN_MOVIMENTO%ROWTYPE; W_LISTA_MOV VARCHAR2(400); W_ACM NUMBER; W_AP NUMBER; W_ORGP NUMBER; W_NORG NUMBER;
-                        W_TREF VARCHAR2(10); W_NESP NUMBER;   -- [07/12/2026 sql/66] BXCPA (2 movimentos) | BAIXAADI (3: + MVFIN ADIANT)
+                        W_TREF VARCHAR2(10); W_NESP NUMBER; W_ADL NUMBER;   -- [07/12/2026 sql/66] BXCPA (2 movimentos) | BAIXAADI (3: + MVFIN ADIANT)
                     BEGIN
                         /* [07/12/2026 - Alexandre Carvalho, sql/65] o REPASSE pode estar em OUTRA organizacao: a ocorrencia guarda a org do cheque
                            (ex.: cheque 8191 org 20, repasse 4844759 e duplicata 1398-002 na org 30 fil 570) e o numero do lancamento repete entre
@@ -290,6 +304,81 @@ BEGIN
                         W_NESP := CASE W_TREF WHEN 'BAIXAADI' THEN 3 ELSE 2 END;
                         IF W_N <> W_NESP THEN RAISE_APPLICATION_ERROR(-20100, 'O repasse do cheque (acao-mov ' || BX.ACAOM_IN_SEQUENCIA || ') tem ' || W_N || ' movimentos (esperado ' || W_NESP || '): estorne pelo Mega.'); END IF;
                         IF W_SALDO > 0 THEN RAISE_APPLICATION_ERROR(-20100, 'O repasse do cheque (acao-mov ' || BX.ACAOM_IN_SEQUENCIA || ') esta conciliado: desconcilie pelo Mega.'); END IF;
+                        /* [07/12/2026 sql/66] ADIANTAMENTO JA USADO: desfaz cada uso (acao-mov 511: MVCPA DESCADI na duplicata paga + MVCPA AMORTADI no
+                           adiantamento) e reabre a duplicata paga com ele. So o par exato, nao contabilizado, nao conciliado, sem referencia de fora. */
+                        IF W_TREF = 'BAIXAADI' THEN
+                            SELECT MAX(M.MOV_IN_NUMLANCTO), COUNT(*) INTO W_ADL, W_N FROM MEGA.FIN_MOVIMENTO M
+                             WHERE M.ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND M.ACAOM_IN_SEQUENCIA = BX.ACAOM_IN_SEQUENCIA AND M.CONT_TAC_ST_CODIGO = 'MVFIN' AND M.TREF_ST_CODIGO = 'ADIANT';
+                            IF W_N <> 1 THEN RAISE_APPLICATION_ERROR(-20100, 'Adiantamento do repasse do cheque (acao-mov ' || BX.ACAOM_IN_SEQUENCIA || ') nao encontrado: estorne pelo Mega.'); END IF;
+                            FOR U IN (SELECT DISTINCT X.ACAOM_IN_SEQUENCIA ACM FROM MEGA.FIN_REFERENCIAFIN R, MEGA.FIN_MOVIMENTO X
+                                       WHERE R.ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND R.MOV_TAB_IN_CODIGO = C_MOV_TAB AND (R.REF_MOV_IN_NUMLANCTO = W_ADL OR R.ORI_MOV_IN_NUMLANCTO = W_ADL)
+                                         AND X.ORG_IN_CODIGO = R.ORG_IN_CODIGO AND X.MOV_TAB_IN_CODIGO = R.MOV_TAB_IN_CODIGO AND X.MOV_SEQ_IN_CODIGO = R.MOV_SEQ_IN_CODIGO
+                                         AND X.MOV_IN_NUMLANCTO = R.MOV_IN_NUMLANCTO AND X.ACAOM_IN_SEQUENCIA <> BX.ACAOM_IN_SEQUENCIA) LOOP
+                                DECLARE
+                                    DS MEGA.FIN_MOVIMENTO%ROWTYPE; T2 MEGA.FIN_MOVIMENTO%ROWTYPE; W_L2 VARCHAR2(400); W_S2 NUMBER; W_ND NUMBER; W_NA NUMBER; W_NC NUMBER;
+                                BEGIN
+                                    SELECT COUNT(*) INTO W_N FROM MEGA.CON_LANCAMENTO C WHERE C.ACAOM_ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND C.ACAOM_IN_SEQUENCIA = U.ACM;
+                                    IF W_N > 0 THEN RAISE_APPLICATION_ERROR(-20100, 'O adiantamento do cheque foi usado numa baixa ja contabilizada (acao-mov ' || U.ACM || '): estorne pelo Mega.'); END IF;
+                                    SELECT COUNT(*), SUM(CASE WHEN M.CONT_TAC_ST_CODIGO = 'MVCPA' AND M.TREF_ST_CODIGO = 'DESCADI' THEN 1 ELSE 0 END),
+                                           SUM(CASE WHEN M.CONT_TAC_ST_CODIGO = 'MVCPA' AND M.TREF_ST_CODIGO = 'AMORTADI' THEN 1 ELSE 0 END),
+                                           SUM(CASE WHEN M.MOV_CH_CONCILIADO = 'S' OR M.CON_IN_SEQUENCIAL IS NOT NULL THEN 1 ELSE 0 END)
+                                      INTO W_N, W_ND, W_NA, W_NC FROM MEGA.FIN_MOVIMENTO M WHERE M.ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND M.ACAOM_IN_SEQUENCIA = U.ACM;
+                                    IF W_N <> 2 OR W_ND <> 1 OR W_NA <> 1 THEN RAISE_APPLICATION_ERROR(-20100, 'O adiantamento do cheque foi usado junto com outros lancamentos (acao-mov ' || U.ACM || ', ' || W_N || ' movimentos): estorne pelo Mega.'); END IF;
+                                    IF W_NC > 0 THEN RAISE_APPLICATION_ERROR(-20100, 'O uso do adiantamento do cheque (acao-mov ' || U.ACM || ') esta conciliado: desconcilie pelo Mega.'); END IF;
+                                    SELECT COUNT(*) INTO W_N FROM MEGA.FIN_MOVIMENTO M, MEGA.FIN_REFERENCIAFIN R
+                                     WHERE M.ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND M.ACAOM_IN_SEQUENCIA = U.ACM AND M.TREF_ST_CODIGO = 'AMORTADI'
+                                       AND R.ORG_IN_CODIGO = M.ORG_IN_CODIGO AND R.MOV_TAB_IN_CODIGO = M.MOV_TAB_IN_CODIGO AND R.MOV_SEQ_IN_CODIGO = M.MOV_SEQ_IN_CODIGO AND R.MOV_IN_NUMLANCTO = M.MOV_IN_NUMLANCTO
+                                       AND R.REF_ST_TIPO = 'AMORTADI' AND R.REF_MOV_IN_NUMLANCTO = W_ADL;
+                                    IF W_N <> 1 THEN RAISE_APPLICATION_ERROR(-20100, 'O uso do adiantamento (acao-mov ' || U.ACM || ') nao amortiza este adiantamento: estorne pelo Mega.'); END IF;
+                                    SELECT M.* INTO DS FROM MEGA.FIN_MOVIMENTO M WHERE M.ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND M.ACAOM_IN_SEQUENCIA = U.ACM AND M.TREF_ST_CODIGO = 'DESCADI';
+                                    SELECT LISTAGG(M.MOV_IN_NUMLANCTO, ',') WITHIN GROUP (ORDER BY M.MOV_IN_NUMLANCTO) INTO W_L2 FROM MEGA.FIN_MOVIMENTO M
+                                     WHERE M.ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND M.ACAOM_IN_SEQUENCIA = U.ACM;
+                                    /* referencia de fora do par apontando para ele (fora o adiantamento e a duplicata paga, que sao as pontas do proprio uso) */
+                                    SELECT COUNT(*) INTO W_N FROM MEGA.FIN_REFERENCIAFIN R
+                                     WHERE R.ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND R.MOV_TAB_IN_CODIGO = C_MOV_TAB AND INSTR(',' || W_L2 || ',', ',' || R.MOV_IN_NUMLANCTO || ',') = 0
+                                       AND (INSTR(',' || W_L2 || ',', ',' || R.REF_MOV_IN_NUMLANCTO || ',') > 0 OR INSTR(',' || W_L2 || ',', ',' || R.ORI_MOV_IN_NUMLANCTO || ',') > 0);
+                                    IF W_N > 0 THEN RAISE_APPLICATION_ERROR(-20100, 'Ha outros lancamentos ligados ao uso do adiantamento (acao-mov ' || U.ACM || '): estorne pelo Mega.'); END IF;
+                                    SELECT COUNT(*) INTO W_N FROM MEGA.FIN_CHEQUES Q WHERE Q.ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND Q.MOV_TAB_IN_CODIGO = C_MOV_TAB AND INSTR(',' || W_L2 || ',', ',' || Q.MOV_IN_NUMLANCTO || ',') > 0;
+                                    IF W_N > 0 THEN RAISE_APPLICATION_ERROR(-20100, 'O uso do adiantamento (acao-mov ' || U.ACM || ') tem cheque de pagamento ligado: estorne pelo Mega.'); END IF;
+                                    BEGIN
+                                        SELECT M.* INTO T2 FROM MEGA.FIN_MOVIMENTO M
+                                         WHERE M.ORG_TAB_IN_CODIGO = C_ORG_TAB AND M.ORG_PAD_IN_CODIGO = C_ORG_PAD AND M.ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND M.ORG_TAU_ST_CODIGO = C_ORG_TAU AND M.MOV_TAB_IN_CODIGO = C_MOV_TAB
+                                           AND (M.MOV_SEQ_IN_CODIGO, M.MOV_IN_NUMLANCTO) IN (SELECT R.REF_MOV_SEQ_IN_CODIGO, R.REF_MOV_IN_NUMLANCTO FROM MEGA.FIN_REFERENCIAFIN R
+                                                 WHERE R.ORG_IN_CODIGO = DS.ORG_IN_CODIGO AND R.MOV_TAB_IN_CODIGO = DS.MOV_TAB_IN_CODIGO AND R.MOV_SEQ_IN_CODIGO = DS.MOV_SEQ_IN_CODIGO
+                                                   AND R.MOV_IN_NUMLANCTO = DS.MOV_IN_NUMLANCTO AND R.REF_ST_TIPO = 'DESCADI')
+                                           FOR UPDATE NOWAIT;
+                                    EXCEPTION
+                                        WHEN NO_DATA_FOUND THEN RAISE_APPLICATION_ERROR(-20100, 'Duplicata paga com o adiantamento (acao-mov ' || U.ACM || ') nao encontrada: estorne pelo Mega.');
+                                        WHEN TOO_MANY_ROWS THEN RAISE_APPLICATION_ERROR(-20100, 'O uso do adiantamento (acao-mov ' || U.ACM || ') aponta para mais de uma duplicata: estorne pelo Mega.');
+                                        WHEN E_OCUPADO THEN RAISE_APPLICATION_ERROR(-20100, 'Duplicata paga com o adiantamento em uso por outro usuario no Mega.');
+                                    END;
+                                    FOR M IN (SELECT X.* FROM MEGA.FIN_MOVIMENTO X WHERE X.ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND X.ACAOM_IN_SEQUENCIA = U.ACM ORDER BY X.MOV_IN_NUMLANCTO DESC FOR UPDATE NOWAIT) LOOP
+                                        DESATUALIZA(M);
+                                    END LOOP;
+                                    FOR M IN (SELECT X.MOV_SEQ_IN_CODIGO S, X.MOV_IN_NUMLANCTO L FROM MEGA.FIN_MOVIMENTO X WHERE X.ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND X.ACAOM_IN_SEQUENCIA = U.ACM ORDER BY X.MOV_IN_NUMLANCTO DESC) LOOP
+                                        DELETE FROM MEGA.FIN_REFERENCIAFIN WHERE ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = M.S AND MOV_IN_NUMLANCTO = M.L;
+                                        DELETE FROM MEGA.FIN_LANCPROJ WHERE ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = M.S AND MOV_IN_NUMLANCTO = M.L;
+                                        DELETE FROM MEGA.FIN_LANCCCUSTO WHERE ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = M.S AND MOV_IN_NUMLANCTO = M.L;
+                                        DELETE FROM MEGA.FIN_LANCCLASSE WHERE ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = M.S AND MOV_IN_NUMLANCTO = M.L;
+                                        DELETE FROM MEGA.FIN_MOVFIN WHERE ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = M.S AND MOV_IN_NUMLANCTO = M.L;
+                                        DELETE FROM MEGA.FIN_MOVIMENTO WHERE ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = M.S AND MOV_IN_NUMLANCTO = M.L;
+                                        IF SQL%ROWCOUNT <> 1 THEN RAISE_APPLICATION_ERROR(-20100, 'Movimento ' || M.L || ' do uso do adiantamento nao pode ser apagado.'); END IF;
+                                    END LOOP;
+                                    DELETE FROM MEGA.GLO_ACAOMOVIMENTO WHERE ORG_TAB_IN_CODIGO = C_ORG_TAB AND ORG_PAD_IN_CODIGO = C_ORG_PAD AND ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND ORG_TAU_ST_CODIGO = C_ORG_TAU AND ACAOM_IN_SEQUENCIA = U.ACM;
+                                    W_S2 := FIN_PCK_UTILIDADE.F_ATUALIZASALDODOCUMENTO(pOrg => T2.ORG_IN_CODIGO, pSeq => T2.MOV_SEQ_IN_CODIGO, pLancto => T2.MOV_IN_NUMLANCTO, pLanctoVinc => 0);
+                                    W_L2 := 'ADIANTAMENTO DO CHEQUE ' || W_NUM || ' (DEVOLVIDO ALINEA ' || W_ALI || ') DESFEITO NESTA DUPLICATA - R$ ' || VAL(DS.MOV_RE_VALOR) || ' REABERTO - GESTOR ' || TO_CHAR(SYSDATE, 'DD/MM/YY');   -- VAL nao entra em SQL
+                                    UPDATE MEGA.FIN_MOVIMENTO
+                                       SET MOV_ST_COMPLHIST = SUBSTR(W_L2 || CASE WHEN TRIM(MOV_ST_COMPLHIST) IS NOT NULL THEN ' | ' || TRIM(MOV_ST_COMPLHIST) END, 1, 500)
+                                     WHERE ORG_TAB_IN_CODIGO = C_ORG_TAB AND ORG_PAD_IN_CODIGO = C_ORG_PAD AND ORG_IN_CODIGO = T2.ORG_IN_CODIGO AND ORG_TAU_ST_CODIGO = C_ORG_TAU
+                                       AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = T2.MOV_SEQ_IN_CODIGO AND MOV_IN_NUMLANCTO = T2.MOV_IN_NUMLANCTO;
+                                    W_NREABU := W_NREABU + 1; W_VREABU := W_VREABU + DS.MOV_RE_VALOR;
+                                    W_TITSU := SUBSTR(W_TITSU || CASE WHEN W_TITSU IS NOT NULL THEN ', ' END || 'AP ' || AP_DE(T2.ORG_IN_CODIGO, T2.MOV_SEQ_IN_CODIGO, T2.MOV_IN_NUMLANCTO) || ' ' || T2.MOV_ST_DOCUMENTO || '-' || T2.MOV_ST_PARCELA
+                                               || ' fil ' || T2.FIL_IN_CODIGO || ' org ' || T2.ORG_IN_CODIGO || ' agente ' || T2.AGN_IN_CODIGO || ' (adiantamento R$ ' || VAL(DS.MOV_RE_VALOR) || ' desfeito, saldo ' || VAL(W_S2) || ')', 1, 2000);
+                                    W_ZCP := SUBSTR(W_ZCP || CASE WHEN W_ZCP IS NOT NULL THEN ', ' END || 'AP ' || AP_DE(T2.ORG_IN_CODIGO, T2.MOV_SEQ_IN_CODIGO, T2.MOV_IN_NUMLANCTO) || ' - ' || T2.MOV_ST_DOCUMENTO || '-' || T2.MOV_ST_PARCELA
+                                               || ' fil ' || T2.FIL_IN_CODIGO || ' (paga com o adiantamento, R$ ' || VAL(DS.MOV_RE_VALOR) || ')', 1, 1500);
+                                END;
+                            END LOOP;
+                        END IF;
                         SELECT LISTAGG(M.MOV_IN_NUMLANCTO, ',') WITHIN GROUP (ORDER BY M.MOV_IN_NUMLANCTO) INTO W_LISTA_MOV FROM MEGA.FIN_MOVIMENTO M
                          WHERE M.ORG_IN_CODIGO = BX.ORG_IN_CODIGO AND M.ACAOM_IN_SEQUENCIA = BX.ACAOM_IN_SEQUENCIA;
                         SELECT COUNT(*) INTO W_N FROM MEGA.FIN_REFERENCIAFIN R
@@ -358,17 +447,18 @@ BEGIN
                          WHERE ORG_TAB_IN_CODIGO = C_ORG_TAB AND ORG_PAD_IN_CODIGO = C_ORG_PAD AND ORG_IN_CODIGO = TT.ORG_IN_CODIGO AND ORG_TAU_ST_CODIGO = C_ORG_TAU
                            AND MOV_TAB_IN_CODIGO = C_MOV_TAB AND MOV_SEQ_IN_CODIGO = TT.MOV_SEQ_IN_CODIGO AND MOV_IN_NUMLANCTO = TT.MOV_IN_NUMLANCTO;
                         W_NREABP := W_NREABP + 1; W_VREABP := W_VREABP + BX.MOV_RE_VALOR;
-                        W_TITSP := SUBSTR(W_TITSP || CASE WHEN W_TITSP IS NOT NULL THEN ', ' END || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' org ' || TT.ORG_IN_CODIGO || ' (saldo ' || VAL(W_SALDO) || ')', 1, 2000);
+                        W_TITSP := SUBSTR(W_TITSP || CASE WHEN W_TITSP IS NOT NULL THEN ', ' END || 'AP ' || AP_DE(TT.ORG_IN_CODIGO, TT.MOV_SEQ_IN_CODIGO, TT.MOV_IN_NUMLANCTO) || ' ' || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA
+                                   || ' fil ' || TT.FIL_IN_CODIGO || ' org ' || TT.ORG_IN_CODIGO || ' (R$ ' || VAL(BX.MOV_RE_VALOR) || ', saldo ' || VAL(W_SALDO) || CASE WHEN W_TREF = 'BAIXAADI' THEN ', provisao de adiantamento: adiantamento estornado' END || ')', 1, 2000);
                         /* [03/12/2026] numero da AP como a tela do Mega mostra (FIN_CONTASPAGAR.CPA_IN_AP; ex.: 1906240554), nao o lancamento interno */
                         SELECT MAX(P.CPA_IN_AP) INTO W_AP FROM MEGA.FIN_CONTASPAGAR P WHERE P.ORG_IN_CODIGO = TT.ORG_IN_CODIGO AND P.MOV_TAB_IN_CODIGO = C_MOV_TAB
                            AND P.MOV_SEQ_IN_CODIGO = TT.MOV_SEQ_IN_CODIGO AND P.MOV_IN_NUMLANCTO = TT.MOV_IN_NUMLANCTO;
-                        W_ZCP := SUBSTR(W_ZCP || CASE WHEN W_ZCP IS NOT NULL THEN ', ' END || 'AP ' || NVL(TO_CHAR(W_AP), '?') || ' - ' || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' (R$ ' || VAL(BX.MOV_RE_VALOR) || CASE WHEN W_TREF = 'BAIXAADI' THEN ', adiantamento estornado' END || ')', 1, 1500);
+                        W_ZCP := SUBSTR(W_ZCP || CASE WHEN W_ZCP IS NOT NULL THEN ', ' END || 'AP ' || NVL(TO_CHAR(W_AP), '?') || ' - ' || TT.MOV_ST_DOCUMENTO || '-' || TT.MOV_ST_PARCELA || ' fil ' || TT.FIL_IN_CODIGO || ' (R$ ' || VAL(BX.MOV_RE_VALOR) || CASE WHEN W_TREF = 'BAIXAADI' THEN ', adiantamento estornado' END || ')', 1, 1500);
                     END;
                 END LOOP;
                 W_NPAG := 0;
             END IF;
             /* funcao local (VAL) nao entra em SQL: monta o texto em PL/SQL */
-            W_DET := SUBSTR(W_TITS || CASE WHEN W_TITSP IS NOT NULL THEN ' | CP: ' || W_TITSP END
+            W_DET := SUBSTR(W_TITS || CASE WHEN W_TITSP IS NOT NULL THEN ' | CP: ' || W_TITSP END || CASE WHEN W_TITSU IS NOT NULL THEN ' | PAGAS COM O ADIANTAMENTO E REABERTAS: ' || W_TITSU END
                      || CASE WHEN W_NCOM > 0 THEN ' | COMISSAO ESTORNADA (' || W_NCOM || ') R$ ' || VAL(W_VCOM) || ': ' || W_COMS END, 1, 2000);
             UPDATE MEGA.CCS_TB_GFIN_CHQ_DEV SET DEV_IN_REABERTOS = W_NREAB, DEV_RE_REABERTO = W_VREAB,
                    DEV_ST_TITULOS = W_DET, DEV_ST_PULADAS = W_PUL WHERE DEV_IN_CODIGO = W_DEV;
@@ -383,7 +473,9 @@ BEGIN
         W_DET := ' | cheque ' || W_NUM || ' apresentacao ' || W_APRES || CASE WHEN W_LOTE IS NOT NULL THEN ' (saiu do lote ' || W_LOTE || ')' END
               || CASE WHEN W_ACAO = 'A' THEN ' | reabertos ' || W_NREAB || ' R$ ' || VAL(W_VREAB) || ': ' || W_TITS
                                              || CASE WHEN W_NCOM > 0 THEN ' | comissao estornada (' || W_NCOM || ') R$ ' || VAL(W_VCOM) || ': ' || W_COMS END
-                                             || CASE WHEN W_PUL IS NOT NULL THEN ' | PULADOS (comissao): ' || W_PUL END || CASE WHEN W_NREABP > 0 THEN ' | CP reabertos ' || W_NREABP || ' R$ ' || VAL(W_VREABP) || ': ' || W_TITSP END || CASE WHEN W_NPAG > 0 THEN ' | repasse (' || W_NPAG || ') NAO estornado: pelo Mega' END END;
+                                             || CASE WHEN W_PUL IS NOT NULL THEN ' | PULADOS (comissao): ' || W_PUL END || CASE WHEN W_NREABP > 0 THEN ' | CP reabertos ' || W_NREABP || ' R$ ' || VAL(W_VREABP) || ': ' || W_TITSP END
+                                             || CASE WHEN W_NREABU > 0 THEN ' | pagas com o adiantamento e reabertas ' || W_NREABU || ' R$ ' || VAL(W_VREABU) || ': ' || W_TITSU END
+                                             || CASE WHEN W_NPAG > 0 THEN ' | repasse (' || W_NPAG || ') NAO estornado: pelo Mega' END END;
         UPDATE MEGA.CCS_TB_GFIN_CHQ_LOG SET LOG_RE_VALOR = CH.CHEQR_RE_VALOR, ORG_IN_CODIGO = CH.ORG_IN_CODIGO, FIL_IN_CODIGO = CH.FIL_IN_CODIGO, LOTE_IN_CODIGO = W_LOTE,
                LOG_ST_DETALHE = SUBSTR(LOG_ST_DETALHE || W_DET, 1, 2000)
          WHERE LOG_IN_CODIGO = W_LOG;
@@ -392,6 +484,7 @@ BEGIN
                    WHEN 'A' THEN 'Cheque ' || W_NUM || ' devolvido (alinea ' || W_ALI || '): ' || W_NREAB || ' titulo(s) reaberto(s), R$ ' || VAL(W_VREAB) || CASE WHEN W_TITS IS NOT NULL THEN ' (' || W_TITS || ')' END
                                  || CASE WHEN W_NCOM > 0 THEN '. Comissao ja paga estornada com lancamento negativo (' || W_NCOM || ', R$ ' || VAL(W_VCOM) || '): ' || W_COMS END
                                  || CASE WHEN W_PUL IS NOT NULL THEN '. PULADOS (comissao, tratar no Gestor de Comissoes): ' || W_PUL END || CASE WHEN W_NREABP > 0 THEN '. Contas a pagar: ' || W_NREABP || ' duplicata(s) do fornecedor reaberta(s), R$ ' || VAL(W_VREABP) || ' (' || W_TITSP || ')' END
+                                 || CASE WHEN W_NREABU > 0 THEN '. Pagas com o adiantamento do cheque e reabertas: ' || W_NREABU || ', R$ ' || VAL(W_VREABU) || ' (' || W_TITSU || ')' END
                                  || CASE WHEN W_NPAG > 0 THEN '. Repasse a fornecedor nao estornado: marque a opcao reabrir tambem o contas a pagar ou faca pelo Mega' END || '.'
                    ELSE 'Devolucao do cheque ' || W_NUM || ' registrada (alinea ' || W_ALI || ', ' || W_APRES || 'a apresentacao). Aguarda decisao: reapresentar ou reabrir.' END;
         /* [03/12/2026] aviso no WhatsApp (fila CCS_TB_ZAP_MSG_ATIVO, linha 1, lista CHQ_DEV_ZAP_LISTA) quando reabre titulos; na simulacao o

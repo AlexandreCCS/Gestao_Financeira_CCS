@@ -31,4 +31,4 @@ Dentro de cada frente a ordem é a do número; entre frentes elas são independe
 
 Não existe `sql/59`.
 
-**Para o próximo script, use `63`** — não reaproveite 56, 57, 58 nem 59.
+**Para o próximo script, use `64`** — não reaproveite 56, 57, 58 nem 59. (`63_cbc_dif_centavos.sql` aplicado em 07/12/2026: depois do 49, substitui as duas procedures dele.)

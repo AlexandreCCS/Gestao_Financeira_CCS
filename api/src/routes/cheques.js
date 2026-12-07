@@ -112,7 +112,16 @@ export default async function chequesRoutes(app) {
       const dinheiro = /^\d{1,3}(\.\d{3})*,\d{1,2}$|^\d+,\d{1,2}$|^\d+\.\d{1,2}$/.test(q);
       const val = dinheiro ? Number(/,/.test(q) ? q.replace(/\./g, '').replace(',', '.') : q) : null;
       const soDig = /^\d+$/.test(q);
-      w.push(`(UPPER(V.EMITENTE) LIKE '%${q}%' OR UPPER(V.AGN_NOME) LIKE '%${q}%' OR UPPER(V.AGN_FANTASIA) LIKE '%${q}%'
+      // [07/12/2026] Quality: "000006" trazia 1.904 cheques (numero LIKE '%6%': todo cheque com um 6 no numero) e os dois cheques 000006 ficavam
+      // no meio e no fim da lista. Agora: so digitos e ha cheque com ESSE numero (sem os zeros a esquerda) com os outros filtros -> so esses.
+      // Sem cheque com o numero exato, segue a busca ampla abaixo (parte do numero, conta, seq, agente, valor, CNPJ).
+      const num0 = soDig ? dig.replace(/^0+/, '') : '';
+      if (num0) {
+        const exato = `LTRIM(V.NUMERO, '0') = '${num0}'`;
+        const n = Number((await megaQuery(`SELECT COUNT(*) N FROM MEGA.CCS_VW_GFIN_CHQ V WHERE ${[...w, exato].join(' AND ')}`))[0]?.N) || 0;
+        if (n > 0) w.push(exato);
+      }
+      if (!w.some(x => x.startsWith("LTRIM(V.NUMERO, '0') = "))) w.push(`(UPPER(V.EMITENTE) LIKE '%${q}%' OR UPPER(V.AGN_NOME) LIKE '%${q}%' OR UPPER(V.AGN_FANTASIA) LIKE '%${q}%'
                ${dinheiro && Number.isFinite(val) ? `OR V.VALOR = ${val}` : ''}
                ${dig && !dinheiro ? `OR LTRIM(V.NUMERO, '0') LIKE '%${dig.replace(/^0+/, '')}%' OR V.CONTA LIKE '%${dig}%' OR V.SEQ = ${Number(dig) || 0}` : ''}
                ${soDig && dig.length <= 9 ? `OR V.AGN = ${Number(dig)} OR V.VALOR = ${Number(dig)}` : ''}

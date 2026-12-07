@@ -117,6 +117,16 @@ export const MODULOS = {
       { rota: '/frete/aprovacao', label: '2ª aprovação' },
     ],
   },
+  // [04/12/2026 - Alexandre Carvalho] Relatórios: o "Financeiro Analítico" do Mega no Gestor, com os mesmos
+  // filtros (Emissão, Prorrogado, Entrada, Baixa, Situação do saldo, Previsão) e o bloco de acréscimos por
+  // fornecedor. Permissão PRÓPRIA (sql/56, módulo FIN_ANALITICO). Dropdown porque vai receber outros relatórios.
+  FIN_ANALITICO: {
+    label: 'Relatórios',
+    rota:  '/relatorios/financeiro-analitico',
+    submenus: [
+      { rota: '/relatorios/financeiro-analitico', label: 'Financeiro Analítico' },
+    ],
+  },
   CREDITO: {
     label: 'Inteligência de Crédito',
     rota:  '/credito/painel',

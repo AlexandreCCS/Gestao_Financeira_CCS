@@ -322,4 +322,11 @@ export const api = {
   chqIncluir: (body) => req('/cheques', { method: 'POST', body: JSON.stringify(body) }),
   chqAlterar: (seq, body) => req(`/cheques/${seq}`, { method: 'PUT', body: JSON.stringify(body) }),
   chqExcluir: (seq, motivo) => req(`/cheques/${seq}`, { method: 'DELETE', body: JSON.stringify({ motivo }) }),
+
+  // [04/12/2026 - Alexandre Carvalho] Relatorios > Financeiro Analitico
+  faFiliais:  () => req('/financeiro-analitico/filiais'),
+  faTiposDoc: (origem) => req(`/financeiro-analitico/tipos-doc?origem=${origem || 'P'}`),
+  faAgentes:  (q) => req(`/financeiro-analitico/agentes?q=${encodeURIComponent(q || '')}`),
+  faRelatorio: (params) => req(`/financeiro-analitico?${new URLSearchParams(
+    Object.fromEntries(Object.entries(params || {}).filter(([, v]) => v != null && v !== '')))}`),
 };

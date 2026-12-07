@@ -47,6 +47,8 @@ import DepositosCheques from './pages/cheques/DepositosCheques.jsx';   // [02/12
 import DevolucoesCheques from './pages/cheques/DevolucoesCheques.jsx'; // [02/12/2026] F5 devolucao, reapresentacao e reabertura do titulo
 // [30/10/2026 - Alexandre Carvalho] Frete > 2a aprovacao (fluxo novo do frete)
 import AprovacaoFrete from './pages/frete/AprovacaoFrete.jsx';
+// [04/12/2026 - Alexandre Carvalho] Relatorios > Financeiro Analitico
+import FinanceiroAnalitico from './pages/relatorios/FinanceiroAnalitico.jsx';
 import Shell         from './components/Shell.jsx';
 
 // [14/05/2026 - Alexandre Carvalho] Tela exibida quando o usuario logou mas nao
@@ -97,6 +99,7 @@ createRoot(document.getElementById('root')).render(
       <Route path="/saldos-banco" element={<Protect modulo="SALDOS"><SaldosBanco /></Protect>} />
       <Route path="/conciliacao"  element={<Protect modulo="CONCILIACAO"><Conciliacao /></Protect>} />
       <Route path="/fluxo-caixa"  element={<Protect modulo="FLUXO"><FluxoCaixa /></Protect>} />
+      <Route path="/relatorios/financeiro-analitico" element={<Protect modulo="FIN_ANALITICO"><FinanceiroAnalitico /></Protect>} />
       {/* [14/05/2026 - Alexandre Carvalho] modulo Inadimplencia: menu com submenus */}
       <Route path="/inadimplencia/bloqueios"       element={<Protect modulo="INADIMPLENCIA"><Bloqueios /></Protect>} />
       <Route path="/inadimplencia/clientes-atraso" element={<Protect modulo="INADIMPLENCIA"><ClientesAtraso /></Protect>} />

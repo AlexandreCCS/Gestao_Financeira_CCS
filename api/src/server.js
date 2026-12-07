@@ -44,6 +44,9 @@ import conciliacaoPixRoutes from './routes/conciliacaoPix.js';
 // [02/12/2026 - Alexandre Carvalho] Cheques no Gestor (customizacao "Cadastro de Cheque" do Mega; sql/52)
 import chequesRoutes from './routes/cheques.js';
 
+// [04/12/2026 - Alexandre Carvalho] Relatorios > Financeiro Analitico (o relatorio do Mega no Gestor)
+import financeiroAnaliticoRoutes from './routes/financeiroAnalitico.js';
+
 const app = Fastify({
   logger: { level: process.env.LOG_LEVEL || 'info' },
   bodyLimit: 10 * 1024 * 1024
@@ -102,6 +105,7 @@ await app.register(conciliacaoBancariaRoutes);
 await app.register(conciliacaoCartaoRoutes);
 await app.register(conciliacaoPixRoutes);
 await app.register(chequesRoutes);
+await app.register(financeiroAnaliticoRoutes);
 
 const port = parseInt(process.env.PORT || '3000', 10);
 app.listen({ host: '0.0.0.0', port })

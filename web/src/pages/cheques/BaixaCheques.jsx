@@ -7,8 +7,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, RefreshCw, Loader2, X, CheckCircle2, AlertTriangle, Wand2, History } from 'lucide-react';
 import { api } from '../../api/client';
-import { Badge, SITCR } from './Cheques.jsx';
+import { Badge, SIT, SITCR } from './Cheques.jsx';
 import { casaCheque } from './chequeBusca';
+import { useFiltroColunas } from './filtroColunas.jsx';
 
 const fmt   = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN  = v => Number(v || 0).toLocaleString('pt-BR');
@@ -99,7 +100,14 @@ export default function BaixaCheques({ tipo }) {
   }
   // [03/12/2026] Quality: o botao principal so liberava depois do Simular e parecia ativo (verde) travado. Agora valida e grava no mesmo clique.
   async function executar() { const v = sim && sim.status === 'S' ? sim : await rodar(true); if (v && v.status === 'S') await rodar(false); }
-  const listaCheques = (cheques || []).filter(c => casaCheque(c, busca));
+  const listaBusca = (cheques || []).filter(c => casaCheque(c, busca));
+  // [07/12/2026] Quality: filtro em cada coluna das grades de cheque e de titulo.
+  const FC = useFiltroColunas(listaBusca, [null, { k: 'num', txt: c => `${c.numero} seq ${c.seq} ${c.banco}/${c.agencia}` }, { k: 'pre', txt: c => fmtBr(c.dt_pre) },
+    { k: 'emi', txt: c => `${c.emitente} ${c.agn} ${c.agn_nome} ${c.agn_fantasia}` }, { k: 'sal', txt: c => `${fmt(R ? c.saldo_rec : c.saldo_pag)} ${fmt(c.valor)}` },
+    { k: 'sit', txt: c => `${SIT[c.situacao]?.[0] || c.situacao} ${SITCR[c.sit_cr]?.[0] || ''}` }]);
+  const listaCheques = FC.filtradas;
+  const FT = useFiltroColunas(titulos || [], [{ k: 'doc', txt: t => `${t.doc}-${t.parcela} ${t.tpd} ${t.forma || ''} ${t.nome || ''}` }, { k: 'org', txt: t => `${t.org}/${t.fil}` },
+    { k: 'ven', txt: t => fmtBr(t.prorrogado || t.venc) }, { k: 'sal', txt: t => `${fmt(t.saldo)} ${fmt(t.valor)}` }, null]);
 
   return (
     <div className="p-6 space-y-5 max-w-[1500px] mx-auto">
@@ -123,9 +131,9 @@ export default function BaixaCheques({ tipo }) {
           <div className="flex items-center gap-2"><h2 className="text-sm font-semibold text-gray-200">1. Cheques na carteira {R ? 'com saldo a receber' : 'com saldo a pagar'}</h2>
             <div className="ml-auto flex items-center gap-1 input w-64 py-1"><Search size={13} className="text-gray-500" /><input className="flex-1 bg-transparent outline-none text-xs" placeholder="nº, emitente, cliente (nome ou código), CNPJ, valor 10,00" value={busca} onChange={e => setBusca(e.target.value)} /></div></div>
           {cheques === null && <div className="text-xs text-gray-400 flex items-center gap-2 py-6 justify-center"><Loader2 size={14} className="animate-spin" /> carregando…</div>}
-          {cheques && listaCheques.length === 0 && <div className="text-xs text-gray-500 py-6 text-center">Nenhum cheque com saldo nesta filial.</div>}
-          {listaCheques.length > 0 && <div className="max-h-[420px] overflow-auto"><table className="w-full text-xs"><thead className="text-gray-500 uppercase text-[10px] tracking-wider sticky top-0 bg-ink-800"><tr><th></th><th className="text-left px-2 py-1">Nº</th><th className="text-left px-2 py-1">Data Pré</th><th className="text-left px-2 py-1">Emitente / cliente</th><th className="text-right px-2 py-1">{R ? 'Saldo rec.' : 'Saldo pag.'}</th><th className="px-2 py-1">Situação</th></tr></thead>
-            <tbody>{listaCheques.map(c => { const on = !!sel[c.seq]; return (
+          {cheques && listaBusca.length === 0 && <div className="text-xs text-gray-500 py-6 text-center">Nenhum cheque com saldo nesta filial.</div>}
+          {listaBusca.length > 0 && <div className="max-h-[420px] overflow-auto"><table className="w-full text-xs"><thead className="text-gray-500 uppercase text-[10px] tracking-wider sticky top-0 bg-ink-800"><tr><th></th><th className="text-left px-2 py-1">Nº</th><th className="text-left px-2 py-1">Data Pré</th><th className="text-left px-2 py-1">Emitente / cliente</th><th className="text-right px-2 py-1">{R ? 'Saldo rec.' : 'Saldo pag.'}</th><th className="px-2 py-1">Situação</th></tr>{FC.linha()}</thead>
+            <tbody>{listaCheques.length === 0 && <tr><td colSpan={6} className="px-2 py-4 text-center text-gray-500">Nenhum cheque com os filtros das colunas.</td></tr>}{listaCheques.map(c => { const on = !!sel[c.seq]; return (
               <tr key={c.seq} className={`border-t border-ink-700 cursor-pointer ${on ? 'bg-prim-600/20' : 'hover:bg-ink-700/40'}`} onClick={() => { setSim(null); setSel(s => { const n = { ...s }; if (n[c.seq]) delete n[c.seq]; else n[c.seq] = c; return n; }); }}>
                 <td className="px-2"><input type="checkbox" readOnly checked={on} /></td>
                 <td className="px-2 py-1 font-mono text-gray-100">{c.numero}<div className="text-[10px] text-gray-500">seq {c.seq} · {c.banco}/{c.agencia}</div></td>
@@ -153,8 +161,8 @@ export default function BaixaCheques({ tipo }) {
           {titulos && titulos.length === 0 && <div className="text-xs text-gray-500 py-4 text-center">Nenhum título em aberto.</div>}
           {titulos && titulos.length > 0 && (<>
             <div className="flex items-center gap-2"><button className="btn-ghost text-xs py-1" onClick={distribuir} disabled={!selecionados.length}><Wand2 size={13} /> Distribuir {fmt(totalCheques)} por vencimento</button><span className="text-xs text-gray-500">ou digite o valor em cada título</span></div>
-            <div className="max-h-[360px] overflow-auto"><table className="w-full text-xs"><thead className="text-gray-500 uppercase text-[10px] tracking-wider sticky top-0 bg-ink-800"><tr><th className="text-left px-2 py-1">Documento</th><th className="text-left px-2 py-1">Org/fil</th><th className="text-left px-2 py-1">Venc.</th><th className="text-right px-2 py-1">Saldo</th><th className="text-right px-2 py-1 w-32">Usar</th></tr></thead>
-              <tbody>{titulos.map(t => { const k = chaveT(t); const bloq = !R && (!t.reconhecido || t.pcc); return (
+            <div className="max-h-[360px] overflow-auto"><table className="w-full text-xs"><thead className="text-gray-500 uppercase text-[10px] tracking-wider sticky top-0 bg-ink-800"><tr><th className="text-left px-2 py-1">Documento</th><th className="text-left px-2 py-1">Org/fil</th><th className="text-left px-2 py-1">Venc.</th><th className="text-right px-2 py-1">Saldo</th><th className="text-right px-2 py-1 w-32">Usar</th></tr>{FT.linha()}</thead>
+              <tbody>{FT.filtradas.map(t => { const k = chaveT(t); const bloq = !R && (!t.reconhecido || t.pcc); return (
                 <tr key={k} className={`border-t border-ink-700 ${bloq ? 'opacity-60' : ''}`}>
                   <td className="px-2 py-1 text-gray-100">{t.doc}-{t.parcela} <span className="text-gray-500">{t.tpd}</span>{t.forma ? <div className="text-[10px] text-gray-500">{t.forma}</div> : null}{!R && !t.reconhecido && <div className="text-[10px] text-rose-300">não aprovada (reconhecida)</div>}{t.pcc && <div className="text-[10px] text-rose-300">retenção PIS/COFINS/CSLL: pagar pelo Mega</div>}{agn && t.agn !== agn ? <div className="text-[10px] text-gray-500">{t.nome}</div> : null}</td>
                   <td className="px-2 py-1 text-gray-400">{t.org}/{t.fil}</td>

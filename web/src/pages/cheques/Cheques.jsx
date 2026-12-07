@@ -5,6 +5,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Search, RefreshCw, Loader2, X, Pencil, Trash2, History, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import { api } from '../../api/client';
+import { useFiltroColunas, alineaTxt } from './filtroColunas.jsx';
 
 const fmt   = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN  = v => Number(v || 0).toLocaleString('pt-BR');
@@ -213,7 +214,18 @@ export default function Cheques() {
   useEffect(() => { api.chqFiltros().then(r => { setFiltros(r); if (r.filiais?.length && !f.fil) setF(x => ({ ...x, fil: String(r.filiais[0].fil) })); }).catch(e => setErro(e.detalhe || e.message)); }, []);
   useEffect(() => { if (filtros) carregar(); }, [filtros, f.fil, f.situacao, f.sit_cr, f.com_saldo, f.pre_de, f.pre_ate]);
   const itens = dados?.itens || [];
-  const tot = useMemo(() => itens.reduce((a, c) => ({ n: a.n + 1, valor: a.valor + c.valor, pag: a.pag + c.saldo_pag, rec: a.rec + c.saldo_rec }), { n: 0, valor: 0, pag: 0, rec: 0 }), [itens]);
+  // [07/12/2026] Quality: filtro em cada coluna da grade e, havendo cheque devolvido na lista, a coluna "Motivo da devolução".
+  const temDev = itens.some(c => c.status === 'D' || c.dev_alinea);
+  const motivo = c => (c.status === 'D' || c.dev_alinea ? (alineaTxt(c.dev_alinea) || 'não informado') : '');
+  const FC = useFiltroColunas(itens, [
+    { k: 'seq', txt: c => c.seq }, { k: 'fil', txt: c => c.fil }, { k: 'pre', txt: c => fmtBr(c.dt_pre) }, { k: 'num', txt: c => c.numero },
+    { k: 'bco', txt: c => `${c.banco} / ${c.agencia} / ${c.conta}` }, { k: 'emi', txt: c => c.emitente }, { k: 'cli', txt: c => `${c.agn} ${c.agn_nome} ${c.agn_fantasia}` },
+    { k: 'val', txt: c => fmt(c.valor) }, { k: 'rec', txt: c => fmt(c.saldo_rec) }, { k: 'pag', txt: c => fmt(c.saldo_pag) },
+    { k: 'sit', txt: c => SIT[c.situacao]?.[0] || c.situacao }, { k: 'cr', txt: c => SITCR[c.sit_cr]?.[0] || '' },
+    ...(temDev ? [{ k: 'mot', txt: motivo }] : []),
+  ]);
+  const vis = FC.filtradas;
+  const tot = useMemo(() => vis.reduce((a, c) => ({ n: a.n + 1, valor: a.valor + c.valor, pag: a.pag + c.saldo_pag, rec: a.rec + c.saldo_rec }), { n: 0, valor: 0, pag: 0, rec: 0 }), [vis]);
   const filSel = filtros?.filiais?.find(x => String(x.fil) === String(f.fil));
   return (
     <div className="p-6 space-y-5 max-w-[1500px] mx-auto">
@@ -231,7 +243,7 @@ export default function Cheques() {
         <label className="text-xs text-gray-400 space-y-1"><span>Busca</span><div className="flex gap-1"><input className="input" placeholder="número, emitente, cliente (nome ou código), valor (10,00), seq" value={f.q} onChange={e => setF({ ...f, q: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') carregar(); }} /><button className="btn-ghost px-2" onClick={carregar}><Search size={14} /></button></div></label>
       </div>
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div className="kpi"><div className="kpi-label">cheques na lista</div><div className="kpi-value text-gray-100">{fmtN(tot.n)}{dados?.total > tot.n ? <span className="text-sm text-gray-500 font-normal"> de {fmtN(dados.total)}</span> : null}</div></div>
+        <div className="kpi"><div className="kpi-label">cheques na lista</div><div className="kpi-value text-gray-100">{fmtN(tot.n)}{FC.ativos ? <span className="text-sm text-gray-500 font-normal"> de {fmtN(itens.length)} · <button className="text-prim-400 hover:underline" onClick={FC.limpar}>limpar filtros das colunas</button></span> : dados?.total > tot.n ? <span className="text-sm text-gray-500 font-normal"> de {fmtN(dados.total)}</span> : null}</div></div>
         <div className="kpi"><div className="kpi-label">valor</div><div className="kpi-value text-gray-100">{fmt(tot.valor)}</div></div>
         <div className="kpi"><div className="kpi-label">saldo a pagar (na carteira)</div><div className="kpi-value text-emerald-300">{fmt(tot.pag)}</div></div>
         <div className="kpi"><div className="kpi-label">saldo a receber (CR em aberto)</div><div className="kpi-value text-amber-300">{fmt(tot.rec)}</div></div>
@@ -243,8 +255,9 @@ export default function Cheques() {
         <div className="card overflow-auto">
           <table className="w-full text-xs">
             <thead className="text-gray-500 uppercase tracking-wider text-[10px]"><tr>
-              {['Seq', 'Fil', 'Data Pré', 'Nº', 'Banco / ag / conta', 'Emitente', 'Cliente', 'Valor', 'Saldo rec.', 'Saldo pag.', 'Situação', 'CR'].map(h => <th key={h} className="text-left px-3 py-2 whitespace-nowrap">{h}</th>)}</tr></thead>
-            <tbody>{itens.map(c => (
+              {['Seq', 'Fil', 'Data Pré', 'Nº', 'Banco / ag / conta', 'Emitente', 'Cliente', 'Valor', 'Saldo rec.', 'Saldo pag.', 'Situação', 'CR', ...(temDev ? ['Motivo da devolução'] : [])].map(h => <th key={h} className="text-left px-3 py-2 whitespace-nowrap">{h}</th>)}</tr>
+              {FC.linha('px-2 pb-2')}</thead>
+            <tbody>{vis.length === 0 && <tr><td colSpan={13} className="px-3 py-6 text-center text-gray-500">Nenhum cheque com os filtros das colunas.</td></tr>}{vis.map(c => (
               <tr key={c.seq} className="border-t border-ink-700 hover:bg-ink-700/40 cursor-pointer" onClick={() => setAberto(c.seq)}>
                 <td className="px-3 py-1.5 font-mono text-gray-400">{c.seq}</td><td className="px-3 py-1.5 text-gray-400">{c.fil}</td>
                 <td className={`px-3 py-1.5 whitespace-nowrap ${c.dt_pre && c.dt_pre < hojeIso() && (c.situacao === 'A_COMPENSAR' || c.situacao === 'DISPONIVEL') ? 'text-amber-300' : 'text-gray-200'}`}>{fmtBr(c.dt_pre)}</td>
@@ -257,6 +270,7 @@ export default function Cheques() {
                 <td className={`px-3 py-1.5 text-right whitespace-nowrap ${c.saldo_pag > 0 ? 'text-emerald-300' : 'text-gray-500'}`}>{fmt(c.saldo_pag)}</td>
                 <td className="px-3 py-1.5"><Badge sit={c.situacao} /></td>
                 <td className={`px-3 py-1.5 whitespace-nowrap ${SITCR[c.sit_cr]?.[1]}`}>{SITCR[c.sit_cr]?.[0]}</td>
+                {temDev && <td className="px-3 py-1.5 text-rose-200 max-w-[260px] truncate" title={motivo(c) + (c.dev_dt ? ` · devolvido em ${fmtBr(c.dev_dt)}` : '')}>{motivo(c)}{c.dev_dt ? <span className="text-gray-500"> · {fmtBr(c.dev_dt)}</span> : null}</td>}
               </tr>))}</tbody>
           </table>
         </div>)}

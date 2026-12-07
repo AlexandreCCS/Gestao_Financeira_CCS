@@ -6,20 +6,15 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Search, RefreshCw, Loader2, X, CheckCircle2, AlertTriangle, Undo2, FileWarning } from 'lucide-react';
 import { api } from '../../api/client';
-import { Badge, SITCR } from './Cheques.jsx';
+import { Badge, SIT, SITCR } from './Cheques.jsx';
+import { ALINEAS, alineaTxt, useFiltroColunas } from './filtroColunas.jsx';
 
 const fmt   = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN  = v => Number(v || 0).toLocaleString('pt-BR');
 const fmtBr = s => (s ? String(s).slice(0, 10).split('-').reverse().join('/') : '—');
 const fmtHr = s => (s ? `${fmtBr(s)} ${String(s).slice(11, 16)}` : '—');
 const hojeIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };   // [04/12/2026] local (UTC virava o dia as 21h)
-export const ALINEAS = [
-  ['11', 'Sem fundos · 1ª apresentação'], ['12', 'Sem fundos · 2ª apresentação (não reapresenta)'], ['13', 'Conta encerrada'], ['14', 'Prática espúria'],
-  ['20', 'Folha cancelada por solicitação do correntista'], ['21', 'Contraordem (sustação) do emitente'], ['22', 'Divergência ou insuficiência de assinatura'],
-  ['24', 'Bloqueio judicial / determinação do Banco Central'], ['25', 'Cancelamento de talonário pelo banco'], ['28', 'Contraordem por furto ou roubo'],
-  ['30', 'Furto ou roubo de cheque'], ['31', 'Erro formal de preenchimento'], ['33', 'Divergência de endosso'], ['35', 'Cheque fraudado'],
-  ['37', 'Registro inconsistente'], ['43', 'Sem CPF/CNPJ válido'], ['44', 'Cheque prescrito'], ['48', 'Valor acima de R$ 100 sem beneficiário'], ['49', 'Remessa nula'], ['??', 'Outro motivo'],
-];
+export { ALINEAS };   // [07/12/2026] lista movida para filtroColunas.jsx (a tela Cheques mostra o motivo da devolucao)
 // [04/12/2026] Alexandre: a alinea 11 sai da lista da devolucao (ALINEAS continua com ela para exibir o historico) e a devolucao
 // SEMPRE reabre os titulos (acao A): "So registrar" e "Reapresentar" sairam da tela; a API so aceita A.
 const ALINEAS_DEV = ALINEAS.filter(([k]) => k !== '11');
@@ -47,6 +42,10 @@ export default function DevolucoesCheques() {
   const [lista, setLista] = useState(null);
   const carregarLista = () => { setLista(null); api.chqDevolucoes(90).then(r => setLista(r.itens || [])).catch(() => setLista([])); };
   useEffect(() => { carregarLista(); }, [res]);
+  // [07/12/2026] Quality: filtro por campo na lista de devolucoes.
+  const FD = useFiltroColunas(lista || [], [{ k: 'dt', ph: 'data', txt: d => fmtBr(d.dt) }, { k: 'fil', ph: 'filial', txt: d => d.fil }, { k: 'num', ph: 'nº', txt: d => d.numero },
+    { k: 'emi', ph: 'emitente / cliente', txt: d => `${d.emitente} ${d.agn} ${d.agn_nome}` }, { k: 'val', ph: 'valor', txt: d => fmt(d.valor) }, { k: 'ali', ph: 'alínea / motivo', txt: d => alineaTxt(d.alinea) },
+    { k: 'aca', ph: 'ação', txt: d => ACAO[d.acao]?.[0] || '' }, { k: 'sit', ph: 'situação', txt: d => SIT[d.situacao]?.[0] || d.situacao }, { k: 'usu', ph: 'usuário', txt: d => d.login }]);
   useEffect(() => { if (!chq) { setDet(null); return; } setDet(null); api.chqDetalhe(chq.seq).then(setDet).catch(e => setErro(e.detalhe || e.message)); }, [chq?.seq]);
   const set = (k, v) => { setF(x => ({ ...x, [k]: v })); setSim(null); };
   const baixasAtivas = (det?.ocorrencias || []).filter(o => /^BAIXA/.test(o.texto) && o.tpconta === 'RECEBER' && !(det.ocorrencias || []).some(e => /^ESTORNO/.test(e.texto) && e.ref === o.ref));
@@ -112,10 +111,12 @@ export default function DevolucoesCheques() {
         <h2 className="text-sm font-semibold text-gray-200 flex items-center gap-2"><FileWarning size={14} /> Devoluções registradas pelo Gestor (90 dias)</h2>
         {lista === null && <div className="text-xs text-gray-500">carregando…</div>}
         {lista && lista.length === 0 && <div className="text-xs text-gray-500">Nenhuma ainda. Cheques devolvidos pela tela do Mega aparecem na tela Cheques com a situação "Devolvido" e podem ser tratados aqui.</div>}
-        {(lista || []).map(d => (
+        {lista && lista.length > 0 && <table className="w-full text-xs"><thead>{FD.linha('px-0.5 py-1')}</thead></table>}
+        {lista && lista.length > 0 && FD.ativos > 0 && <div className="text-xs text-gray-500">{fmtN(FD.filtradas.length)} de {fmtN(lista.length)} · <button className="text-prim-400 hover:underline" onClick={FD.limpar}>limpar filtros</button></div>}
+        {FD.filtradas.map(d => (
           <div key={d.id} className="border-t border-ink-700 py-2 text-xs flex flex-wrap items-center gap-3">
             <span className="text-gray-500">{fmtBr(d.dt)}</span><span className="font-mono text-gray-100">{d.numero}</span><span className="text-gray-300 truncate max-w-[220px]">{d.emitente}</span><span className="text-gray-100">{fmt(d.valor)}</span>
-            <span className="text-gray-400">alínea {d.alinea} · {d.apres}ª apres.</span><span className={ACAO[d.acao]?.[1]}>{ACAO[d.acao]?.[0]}{d.acao === 'R' && d.nova_pre ? ` · bom para ${fmtBr(d.nova_pre)}` : ''}{d.acao === 'A' ? ` · ${fmtN(d.reabertos || 0)} título(s) ${fmt(d.vreaberto)}` : ''}</span>
+            <span className="text-gray-500">fil {d.fil}</span><span className="text-gray-400" title={alineaTxt(d.alinea)}>{alineaTxt(d.alinea)} · {d.apres}ª apres.</span><span className={ACAO[d.acao]?.[1]}>{ACAO[d.acao]?.[0]}{d.acao === 'R' && d.nova_pre ? ` · bom para ${fmtBr(d.nova_pre)}` : ''}{d.acao === 'A' ? ` · ${fmtN(d.reabertos || 0)} título(s) ${fmt(d.vreaberto)}` : ''}</span>
             {d.lote && <span className="text-gray-500">saiu do lote {d.lote}</span>}
             <Badge sit={d.situacao} /><span className="text-gray-600">{d.login} · {fmtHr(d.dt_inc)}</span>
             {d.acao === 'N' && d.status === 'D' && <div className="ml-auto flex gap-2"><button className="btn-ghost text-xs py-1" onClick={() => tratar(d)}><Undo2 size={12} /> Reabrir título</button></div>}

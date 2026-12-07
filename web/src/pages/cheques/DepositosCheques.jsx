@@ -6,8 +6,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { RefreshCw, Loader2, X, CheckCircle2, AlertTriangle, Printer, Undo2, Search } from 'lucide-react';
 import { api } from '../../api/client';
-import { Badge, SITCR } from './Cheques.jsx';
+import { Badge, SIT, SITCR } from './Cheques.jsx';
 import { casaCheque } from './chequeBusca';
+import { useFiltroColunas } from './filtroColunas.jsx';
 
 const fmt   = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN  = v => Number(v || 0).toLocaleString('pt-BR');
@@ -49,7 +50,12 @@ export default function DepositosCheques() {
   const total = useMemo(() => r2(selecionados.reduce((a, c) => a + c.saldo_pag, 0)), [sel]);
   const preFuturo = selecionados.filter(c => c.dt_pre && c.dt_pre > data);
   const org = selecionados[0]?.org || Number(filtros?.filiais?.find(x => String(x.fil) === fil)?.org) || 20;
-  const lista = (cheques || []).filter(c => casaCheque(c, busca));
+  const listaBusca = (cheques || []).filter(c => casaCheque(c, busca));
+  // [07/12/2026] Quality: filtro em cada coluna da grade.
+  const FC = useFiltroColunas(listaBusca, [null, { k: 'bco', txt: c => `${c.banco}/${c.agencia}/${c.conta}` }, { k: 'num', txt: c => `${c.numero} seq ${c.seq}` },
+    { k: 'pre', txt: c => fmtBr(c.dt_pre) }, { k: 'emi', txt: c => `${c.emitente} ${c.agn} ${c.agn_nome} ${c.agn_fantasia}` }, { k: 'sal', txt: c => fmt(c.saldo_pag) },
+    { k: 'sit', txt: c => `${SIT[c.situacao]?.[0] || c.situacao} ${SITCR[c.sit_cr]?.[0] || ''}` }]);
+  const lista = FC.filtradas;
   const marcarTodos = (soDisponiveis) => { const n = {}; for (const c of lista) if (!soDisponiveis || c.situacao === 'DISPONIVEL') n[c.seq] = c; setSel(n); setSim(null); };
 
   async function rodar(simular) {
@@ -91,9 +97,9 @@ export default function DepositosCheques() {
               <button className="btn-ghost text-xs py-1" onClick={() => marcarTodos(true)}>Marcar os que já podem ir</button>
               <button className="btn-ghost text-xs py-1" onClick={() => setSel({})}>Limpar</button></div></div>
           {cheques === null && <div className="text-xs text-gray-400 flex items-center gap-2 py-6 justify-center"><Loader2 size={14} className="animate-spin" /> carregando…</div>}
-          {cheques && lista.length === 0 && <div className="text-xs text-gray-500 py-6 text-center">Nenhum cheque na carteira desta filial.</div>}
-          {lista.length > 0 && <div className="max-h-[480px] overflow-auto"><table className="w-full text-xs"><thead className="text-gray-500 uppercase text-[10px] tracking-wider sticky top-0 bg-ink-800"><tr><th></th><th className="text-left px-2 py-1">Banco/ag/conta</th><th className="text-left px-2 py-1">Nº</th><th className="text-left px-2 py-1">Bom para</th><th className="text-left px-2 py-1">Emitente / cliente</th><th className="text-right px-2 py-1">Saldo a pagar</th><th className="px-2 py-1">Situação</th></tr></thead>
-            <tbody>{lista.map(c => { const on = !!sel[c.seq]; return (
+          {cheques && listaBusca.length === 0 && <div className="text-xs text-gray-500 py-6 text-center">Nenhum cheque na carteira desta filial.</div>}
+          {listaBusca.length > 0 && <div className="max-h-[480px] overflow-auto"><table className="w-full text-xs"><thead className="text-gray-500 uppercase text-[10px] tracking-wider sticky top-0 bg-ink-800"><tr><th></th><th className="text-left px-2 py-1">Banco/ag/conta</th><th className="text-left px-2 py-1">Nº</th><th className="text-left px-2 py-1">Bom para</th><th className="text-left px-2 py-1">Emitente / cliente</th><th className="text-right px-2 py-1">Saldo a pagar</th><th className="px-2 py-1">Situação</th></tr>{FC.linha()}</thead>
+            <tbody>{lista.length === 0 && <tr><td colSpan={7} className="px-2 py-4 text-center text-gray-500">Nenhum cheque com os filtros das colunas.</td></tr>}{lista.map(c => { const on = !!sel[c.seq]; return (
               <tr key={c.seq} className={`border-t border-ink-700 cursor-pointer ${on ? 'bg-prim-600/20' : 'hover:bg-ink-700/40'}`} onClick={() => { setSim(null); setSel(s => { const n = { ...s }; if (n[c.seq]) delete n[c.seq]; else n[c.seq] = c; return n; }); }}>
                 <td className="px-2"><input type="checkbox" readOnly checked={on} /></td>
                 <td className="px-2 py-1 font-mono text-gray-400 whitespace-nowrap">{c.banco}/{c.agencia}/{c.conta}</td>

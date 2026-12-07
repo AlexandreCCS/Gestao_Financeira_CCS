@@ -25,7 +25,10 @@ const COLS = `V.SEQ, V.ORG, V.FIL, V.AGN, V.AGN_NOME, V.AGN_FANTASIA, V.AGN_CGC,
        TO_CHAR(V.DT_CADASTRO,'YYYY-MM-DD') DT_CADASTRO, TO_CHAR(V.DT_PRE,'YYYY-MM-DD') DT_PRE, TO_CHAR(V.DT_EMISSAO,'YYYY-MM-DD') DT_EMISSAO,
        V.VALOR, V.SALDO_REC, V.SALDO_PAG, V.TERCEIRO, V.EMITENTE, V.CPFCNPJ, V.STATUS, V.STATUS_TXT, V.TIPO, V.CODBARRAS, V.CMC7, V.TROCA_SEQ, V.REP, V.CPA_AGN,
        V.INC_USU, TO_CHAR(V.DT_INC,'YYYY-MM-DD HH24:MI') DT_INC, V.ALT_USU, TO_CHAR(V.DT_ALT,'YYYY-MM-DD HH24:MI') DT_ALT,
-       V.APRESENT, V.DEVOL, V.LOTE, V.OBS, V.QT_OCO, SUBSTR(V.ULT_OCO,1,160) ULT_OCO, TO_CHAR(V.ULT_OCO_DT,'YYYY-MM-DD HH24:MI') ULT_OCO_DT, V.SIT_CR, V.SITUACAO`;
+       V.APRESENT, V.DEVOL, V.LOTE, V.OBS, V.QT_OCO, SUBSTR(V.ULT_OCO,1,160) ULT_OCO, TO_CHAR(V.ULT_OCO_DT,'YYYY-MM-DD HH24:MI') ULT_OCO_DT, V.SIT_CR, V.SITUACAO,
+       CASE WHEN V.STATUS = 'D' OR V.DEVOL IS NOT NULL THEN (SELECT MAX(D.DEV_ST_ALINEA) KEEP (DENSE_RANK LAST ORDER BY D.DEV_IN_CODIGO) FROM MEGA.CCS_TB_GFIN_CHQ_DEV D WHERE D.CUS_IN_SEQUENCIA = V.SEQ) END DEV_ALINEA,
+       CASE WHEN V.STATUS = 'D' OR V.DEVOL IS NOT NULL THEN (SELECT TO_CHAR(MAX(D.DEV_DT_DATA),'YYYY-MM-DD') FROM MEGA.CCS_TB_GFIN_CHQ_DEV D WHERE D.CUS_IN_SEQUENCIA = V.SEQ) END DEV_DT,
+       REGEXP_SUBSTR(V.STATUS_TXT, 'MOTIVO ([0-9?]+)', 1, 1, NULL, 1) MOT_TXT`;   // [07/12/2026] motivo da devolucao: alinea da ultima devolucao do Gestor (F5) ou "MOTIVO xx" do status do Mega
 
 const mapa = r => ({
   seq: num(r.SEQ), org: num(r.ORG), fil: num(r.FIL), agn: num(r.AGN), agn_nome: r.AGN_NOME || '', agn_fantasia: r.AGN_FANTASIA || '', agn_cgc: r.AGN_CGC || '',
@@ -35,6 +38,7 @@ const mapa = r => ({
   status: r.STATUS || '', status_txt: r.STATUS_TXT || '', tipo: r.TIPO || 'C', codbarras: r.CODBARRAS || '', cmc7: r.CMC7 || '', troca_seq: r.TROCA_SEQ ? num(r.TROCA_SEQ) : null,
   rep: r.REP ? num(r.REP) : null, cpa_agn: r.CPA_AGN ? num(r.CPA_AGN) : null, inc_usu: r.INC_USU ? num(r.INC_USU) : null, dt_inc: r.DT_INC || null, alt_usu: r.ALT_USU ? num(r.ALT_USU) : null, dt_alt: r.DT_ALT || null,
   apresent: num(r.APRESENT) || 1, devol: r.DEVOL || null, lote: r.LOTE ? num(r.LOTE) : null, obs: r.OBS || '',
+  dev_alinea: r.DEV_ALINEA || r.MOT_TXT || '', dev_dt: r.DEV_DT || null,
   qt_oco: num(r.QT_OCO), ult_oco: r.ULT_OCO || '', ult_oco_dt: r.ULT_OCO_DT || null, sit_cr: r.SIT_CR, situacao: r.SITUACAO,
   total: r.TOTAL != null ? num(r.TOTAL) : undefined,
 });
@@ -115,13 +119,16 @@ export default async function chequesRoutes(app) {
       // [07/12/2026] Quality: "000006" trazia 1.904 cheques (numero LIKE '%6%': todo cheque com um 6 no numero) e os dois cheques 000006 ficavam
       // no meio e no fim da lista. Agora: so digitos e ha cheque com ESSE numero (sem os zeros a esquerda) com os outros filtros -> so esses.
       // Sem cheque com o numero exato, segue a busca ampla abaixo (parte do numero, conta, seq, agente, valor, CNPJ).
+      // [07/12/2026] Quality: "1000" e numero de cheque (001000) E codigo de agente; so o numero exato escondia os cheques do agente 1000.
+      // A busca exata agora e numero exato OU codigo do agente exato.
       const num0 = soDig ? dig.replace(/^0+/, '') : '';
+      let exatoOk = false;
       if (num0) {
-        const exato = `LTRIM(V.NUMERO, '0') = '${num0}'`;
+        const exato = `(LTRIM(V.NUMERO, '0') = '${num0}'${dig.length <= 9 ? ` OR V.AGN = ${Number(dig)}` : ''})`;
         const n = Number((await megaQuery(`SELECT COUNT(*) N FROM MEGA.CCS_VW_GFIN_CHQ V WHERE ${[...w, exato].join(' AND ')}`))[0]?.N) || 0;
-        if (n > 0) w.push(exato);
+        if (n > 0) { w.push(exato); exatoOk = true; }
       }
-      if (!w.some(x => x.startsWith("LTRIM(V.NUMERO, '0') = "))) w.push(`(UPPER(V.EMITENTE) LIKE '%${q}%' OR UPPER(V.AGN_NOME) LIKE '%${q}%' OR UPPER(V.AGN_FANTASIA) LIKE '%${q}%'
+      if (!exatoOk) w.push(`(UPPER(V.EMITENTE) LIKE '%${q}%' OR UPPER(V.AGN_NOME) LIKE '%${q}%' OR UPPER(V.AGN_FANTASIA) LIKE '%${q}%'
                ${dinheiro && Number.isFinite(val) ? `OR V.VALOR = ${val}` : ''}
                ${dig && !dinheiro ? `OR LTRIM(V.NUMERO, '0') LIKE '%${dig.replace(/^0+/, '')}%' OR V.CONTA LIKE '%${dig}%' OR V.SEQ = ${Number(dig) || 0}` : ''}
                ${soDig && dig.length <= 9 ? `OR V.AGN = ${Number(dig)} OR V.VALOR = ${Number(dig)}` : ''}

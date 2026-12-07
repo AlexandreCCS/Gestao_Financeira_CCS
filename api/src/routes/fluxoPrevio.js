@@ -10,6 +10,22 @@ const sqlEsc = s => String(s ?? '').replace(/'/g, "''");
 //   grupo   'S' (padrao) inclui empresas do grupo | 'N' tira do CR e do CP
 //   classes lista de classes de credito a desconsiderar no CR: so letras A-E separadas por virgula
 //   d1      'S' = CR pela data do credito em conta (prazo da forma) | 'N' (padrao)
+// [24/09/2026 - Alexandre Carvalho] Modo de previsao do fluxo (era checkbox S/N, virou combo):
+//   'N' nenhuma (padrao) | 'R' so previsao de receita (TPD PDV) | 'D' so previsao de despesa (TPD PREVPDC)
+//   | 'S' todas. 'S' e 'N' continuam significando o mesmo de antes, entao link antigo segue valendo.
+export const PREV_MODOS = ['N', 'R', 'D', 'S'];
+export function paramPrev(query) {
+  const v = String(query?.prev || 'N').toUpperCase();
+  return PREV_MODOS.includes(v) ? v : 'N';
+}
+// TPDs de previsao que ficam FORA da consulta em cada modo.
+export function tpdsPrevFora(prev) {
+  const fora = [];
+  if (prev !== 'S' && prev !== 'R') fora.push('PDV');
+  if (prev !== 'S' && prev !== 'D') fora.push('PREVPDC');
+  return fora;
+}
+
 export function paramsV3(query) {
   const grupo = String(query.grupo || 'S').toUpperCase() === 'N' ? 'N' : 'S';
   const d1    = String(query.d1    || 'N').toUpperCase() === 'S' ? 'S' : 'N';
@@ -34,7 +50,7 @@ export default async function fluxoPrevioRoutes(app) {
     const dataFim = String(req.query.data_fim || '').slice(0, 10);
     const fils    = String(req.query.filiais || '0').replace(/[^0-9,]/g, '') || '0';
     const sim     = (String(req.query.sim || 'S').toUpperCase() === 'S') ? 'S' : 'N';
-    const prev    = (String(req.query.prev || 'N').toUpperCase() === 'S') ? 'S' : 'N';
+    const prev    = paramPrev(req.query);
     // [21/09/2026 - Alexandre Carvalho] V3 (pedido Renata/Quality): empresas do grupo, classes de credito
     // desconsideradas e D+1 por forma. Sem os parametros a rota responde como antes.
     const { grupo, classes, d1 } = paramsV3(req.query);

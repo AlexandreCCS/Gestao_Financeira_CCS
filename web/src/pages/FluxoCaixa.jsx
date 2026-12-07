@@ -19,6 +19,9 @@ const isoPlusDays = (n) => {
   return d.toISOString().slice(0,10);
 };
 
+// [24/09/2026 - Alexandre Carvalho] modos do combo "Considerar previsão" (vai no PDF tambem)
+const PREV_LABEL = { N:'nenhuma', R:'de receita (PDV)', D:'de despesa (PREVPDC)', S:'receita e despesa' };
+
 const CATEGORIAS = [
   { k:'CR_REALIZADO', label:'Recebimentos realizados', tipo:'in',  cls:'text-emerald-300' },
   { k:'CR_PREVISTO',  label:'Recebimentos previstos',  tipo:'in',  cls:'text-emerald-400/80' },
@@ -35,7 +38,9 @@ export default function FluxoCaixa() {
   const [filiais, setFiliais] = useState([]);             // chips selecionados
   const [filiaisOpcoes, setFiliaisOpcoes] = useState([]);  // todas disponíveis
   const [incluiSim,  setIncluiSim]  = useState(true);
-  const [incluiPrev, setIncluiPrev] = useState(false);     // [06/05/2026] PDV/PREVPDC default OFF
+  // [24/09/2026 - Alexandre Carvalho] era checkbox liga/desliga; agora combo:
+  //   'N' nenhuma | 'R' previsao de receita (TPD PDV) | 'D' previsao de despesa (TPD PREVPDC) | 'S' todas
+  const [prevModo, setPrevModo] = useState('N');           // [06/05/2026] PDV/PREVPDC default OFF
   // [21/09/2026 - Alexandre Carvalho] V3 (pedido Renata/Quality, bloco Fluxo de Caixa):
   const [d1,          setD1]          = useState(true);    // recebimento pela data do CREDITO em conta (prazo da forma)
   const [incluiGrupo, setIncluiGrupo] = useState(true);    // empresas do grupo entram no CR/CP?
@@ -59,7 +64,7 @@ export default function FluxoCaixa() {
     setBusy(true); setErr('');
     try {
       const filsParam = filiais.length === 0 ? '0' : filiais.join(',');
-      const r = await api.fluxoPrevio(dataIni, dataFim, filsParam, incluiSim ? 'S':'N', incluiPrev ? 'S':'N',
+      const r = await api.fluxoPrevio(dataIni, dataFim, filsParam, incluiSim ? 'S':'N', prevModo,
         { grupo: incluiGrupo ? 'S' : 'N', classes: classesFora.join(','), d1: d1 ? 'S' : 'N' });
       setResp(r);
     } catch (e) {
@@ -105,7 +110,7 @@ export default function FluxoCaixa() {
     doc.setFont('helvetica','bold'); doc.setFontSize(13);
     doc.text('Fluxo de Caixa Previsional', 40, y); y += 14;
     doc.setFontSize(9); doc.setFont('helvetica','normal');
-    doc.text(`Período: ${fmtBr(dataIni)} a ${fmtBr(dataFim)}    |    Filiais: ${filiais.length === 0 ? 'Todas' : filiais.join(', ')}`, 40, y); y += 12;
+    doc.text(`Período: ${fmtBr(dataIni)} a ${fmtBr(dataFim)}    |    Filiais: ${filiais.length === 0 ? 'Todas' : filiais.join(', ')}` + `    |    Previsão: ${PREV_LABEL[prevModo] || PREV_LABEL.N}`, 40, y); y += 12;
     doc.text(`Saldo inicial: ${fmt(resp.saldo_inicial)}    |    Saldo final: ${fmt(resp.saldo_final)}`, 40, y); y += 6;
 
     autoTable(doc, {
@@ -176,9 +181,16 @@ export default function FluxoCaixa() {
             <input type="checkbox" checked={incluiSim} onChange={e=>setIncluiSim(e.target.checked)} />
             Incluir simulações
           </label>
-          <label className="flex items-center gap-2 text-sm text-gray-300 mt-5 cursor-pointer" title="Inclui TPDs PDV (recebimento previsto) e PREVPDC (pagamento previsto)">
-            <input type="checkbox" checked={incluiPrev} onChange={e=>setIncluiPrev(e.target.checked)} />
-            Considerar previsão
+          {/* [24/09/2026 - Alexandre Carvalho] combo de previsao: receita (PDV), despesa (PREVPDC) ou as duas */}
+          <label className="block"
+                 title="Previsão de receita = títulos com TPD PDV (pedido de venda). Previsão de despesa = títulos com TPD PREVPDC. Sem previsão, a matriz mostra só o que já está efetivado.">
+            <span className="text-xs text-gray-300">Considerar previsão</span>
+            <select className="input mt-1 w-56" value={prevModo} onChange={e=>setPrevModo(e.target.value)}>
+              <option value="N">Nenhuma</option>
+              <option value="R">De receita (PDV)</option>
+              <option value="D">De despesa (PREVPDC)</option>
+              <option value="S">Receita e despesa</option>
+            </select>
           </label>
           {/* [21/09/2026 - Alexandre Carvalho] V3: D+1, empresas do grupo e clientes com historico de atraso */}
           <label className="flex items-center gap-2 text-sm text-gray-300 mt-5 cursor-pointer"
@@ -309,7 +321,7 @@ export default function FluxoCaixa() {
                   // matriz (resp.filtro), nao com o estado atual dos controles - senao bastava marcar um
                   // checkbox sem clicar em Consultar para a celula e o modal divergirem.
                   const filsParam = resp.filtro?.filiais ?? (filiais.length === 0 ? '0' : filiais.join(','));
-                  const prevParam = resp.filtro?.previsao ?? (incluiPrev ? 'S' : 'N');
+                  const prevParam = resp.filtro?.previsao ?? prevModo;
                   const v3Param   = { grupo: resp.filtro?.grupo || 'S', classes: resp.filtro?.classes || '', d1: resp.filtro?.d1 || 'N' };
                   return (
                     <tr key={i} className="border-b border-ink-700 hover:bg-ink-800/40">

@@ -24,7 +24,9 @@ CREATE OR REPLACE FUNCTION MEGA.CCS_F_GFIN_FLUXO_PREVIO(
     P_FILIAIS             IN VARCHAR2 DEFAULT '0',  -- '0'=todas | '400' | '400,401'
     P_INCLUIR_SIMULACOES  IN VARCHAR2 DEFAULT 'S',
     P_AGENTE_FERIADO      IN NUMBER   DEFAULT 200,  -- AGN p/ F_PROXDIAUTIL
-    P_INCLUIR_PREVISAO    IN VARCHAR2 DEFAULT 'N',  -- [06/05/2026] 'S' inclui TPD PDV/PREVPDC; 'N' exclui
+    -- [24/09/2026 - Alexandre Carvalho] 4 VALORES (ANTES ERA SO S/N; 'S' E 'N' SEGUEM IGUAIS):
+    --   'N' NENHUMA | 'R' SO PREVISAO DE RECEITA (PDV) | 'D' SO PREVISAO DE DESPESA (PREVPDC) | 'S' TODAS
+    P_INCLUIR_PREVISAO    IN VARCHAR2 DEFAULT 'N',
     -- [21/09/2026 - Alexandre Carvalho] V3 (PEDIDO RENATA/QUALITY). OS PADROES MANTEM O COMPORTAMENTO DA V2:
     P_INCLUIR_GRUPO       IN VARCHAR2 DEFAULT 'S',  -- 'N' TIRA EMPRESAS DO GRUPO DO CR E DO CP
     P_CLASSES_FORA        IN VARCHAR2 DEFAULT NULL, -- EX. 'D,E': TIRA DO CR CLIENTES COM ESSA CLASSE DE CREDITO
@@ -35,7 +37,9 @@ CREATE OR REPLACE FUNCTION MEGA.CCS_F_GFIN_FLUXO_PREVIO(
                              WHEN P_FILIAIS IS NULL OR TRIM(P_FILIAIS) IN ('','0')
                              THEN 'S' ELSE 'N'
                            END;
-    V_INCLUIR_PREV CHAR(1) := CASE WHEN UPPER(NVL(P_INCLUIR_PREVISAO,'N'))='S' THEN 'S' ELSE 'N' END;
+    -- [24/09/2026] UM FLAG PARA CADA LADO: RECEITA (PDV NO CR) E DESPESA (PREVPDC NO CP).
+    V_PREV_CR CHAR(1) := CASE WHEN UPPER(NVL(P_INCLUIR_PREVISAO,'N')) IN ('S','R') THEN 'S' ELSE 'N' END;
+    V_PREV_CP CHAR(1) := CASE WHEN UPPER(NVL(P_INCLUIR_PREVISAO,'N')) IN ('S','D') THEN 'S' ELSE 'N' END;
 
     -- [21/09/2026 - Alexandre Carvalho] V2 (PEDIDO RENATA/QUALITY, DOC "BI FINANCEIRO - MELHORIAS"):
     --   (A) DATA BASE DE CR/CP = MOV_DT_PRORROGADO (NVL VENCIMENTO): TITULO PRORROGADO CAI NO DIA NOVO.
@@ -77,7 +81,7 @@ CREATE OR REPLACE FUNCTION MEGA.CCS_F_GFIN_FLUXO_PREVIO(
     END IF;
 
     -- ============================================================================
-    -- 1) SALDO INICIAL — [06/05/2026 - Alexandre Carvalho] Usa a MESMA logica de
+    -- 1) SALDO INICIAL - [06/05/2026 - Alexandre Carvalho] Usa a MESMA logica de
     --    CCS_F_GFIN_SALDOS_BANCO em P_DATA_INI para o saldo bater EXATAMENTE
     --    com a tela de Saldos Bancarios na mesma data.
     --    Saldo Bancario Estimado = Saldo Conta - Movimentos pendentes nao conciliados.
@@ -112,7 +116,7 @@ CREATE OR REPLACE FUNCTION MEGA.CCS_F_GFIN_FLUXO_PREVIO(
     -- 2) CONTAS A RECEBER - agregadas por (data_rolada, filial)
     -- [06/05/2026] Categoria agora baseada no TPD:
     --   PDV (pedido de venda) = PREVISTO; demais TPDs = REALIZADO.
-    -- Quando V_INCLUIR_PREV='N', exclui TPD PDV totalmente.
+    -- Quando V_PREV_CR='N' (P_INCLUIR_PREVISAO 'N' ou 'D'), exclui TPD PDV totalmente.
     -- ============================================================================
     -- [21/09/2026 - Alexandre Carvalho] V2: DATA BASE PRORROGADA + JANELA PELO DIA ROLADO +
     -- SALDO EM ABERTO DE HOJE EM DIANTE (VER CABECALHO).
@@ -138,7 +142,7 @@ CREATE OR REPLACE FUNCTION MEGA.CCS_F_GFIN_FLUXO_PREVIO(
                        ON PZ.FORMA_ST_DESCRICAO = NVL(UPPER(TRIM(M.HCOB_ST_DESCRICAO)), '(SEM FORMA)')
                WHERE NVL(M.MOV_DT_PRORROGADO, M.MOV_DT_VENCTO) BETWEEN P_DATA_INI - V_FOLGA_CR AND P_DATA_FIM
                  AND NVL(M.MOV_CH_SITUACAO,'A') <> 'C'
-                 AND (V_INCLUIR_PREV = 'S' OR M.TPD_ST_CODIGO <> 'PDV')
+                 AND (V_PREV_CR = 'S' OR M.TPD_ST_CODIGO <> 'PDV')
                  AND (V_FIL_TODAS = 'S'
                       OR INSTR(',' || P_FILIAIS || ',', ',' || TO_CHAR(M.FIL_IN_CODIGO) || ',') > 0)
                  AND (V_GRUPO = 'S'
@@ -166,6 +170,7 @@ CREATE OR REPLACE FUNCTION MEGA.CCS_F_GFIN_FLUXO_PREVIO(
     -- ============================================================================
     -- 3) CONTAS A PAGAR
     -- [06/05/2026] PREVPDC = PREVISTO; demais TPDs = REALIZADO.
+    -- [24/09/2026] V_PREV_CP='N' (P_INCLUIR_PREVISAO 'N' ou 'R') exclui TPD PREVPDC totalmente.
     -- ============================================================================
     -- [21/09/2026 - Alexandre Carvalho] V2: MESMA REGRA DO CR (PRORROGADO + DIA ROLADO + SALDO EM ABERTO).
     FOR R IN (
@@ -181,7 +186,7 @@ CREATE OR REPLACE FUNCTION MEGA.CCS_F_GFIN_FLUXO_PREVIO(
                 FROM MEGA.FIN_VW_CONTASPAGAR CP
                WHERE NVL(MOV_DT_PRORROGADO, MOV_DT_VENCTO) BETWEEN P_DATA_INI - V_FOLGA AND P_DATA_FIM
                  AND NVL(MOV_CH_SITUACAO,'A') <> 'C'
-                 AND (V_INCLUIR_PREV = 'S' OR TPD_ST_CODIGO <> 'PREVPDC')
+                 AND (V_PREV_CP = 'S' OR TPD_ST_CODIGO <> 'PREVPDC')
                  AND (V_FIL_TODAS = 'S'
                       OR INSTR(',' || P_FILIAIS || ',', ',' || TO_CHAR(FIL_IN_CODIGO) || ',') > 0)
                  -- [21/09/2026 - Alexandre Carvalho] V3 (D): EMPRESAS DO GRUPO TAMBEM SAEM DO CP

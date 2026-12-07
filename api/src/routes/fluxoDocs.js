@@ -2,7 +2,7 @@
 // Lista detalhada de Recebimentos (CR) ou Pagamentos (CP) de um dia rolado
 // para o proximo dia util (mesma logica da CCS_F_GFIN_FLUXO_PREVIO).
 import { megaQuery } from '../soap/mega.js';
-import { paramsV3 } from './fluxoPrevio.js';
+import { paramsV3, paramPrev, tpdsPrevFora } from './fluxoPrevio.js';
 // [21/09/2026 - Alexandre Carvalho] contas a pagar do periodo (pago x em aberto x conta que pagou) - registrada daqui
 // para nao mexer no server.js (arquivo sensivel no deploy)
 import fluxoPagosRoutes from './fluxoPagos.js';
@@ -39,6 +39,13 @@ function regrasV3({ tipo, grupo, classes, d1 }) {
   return { dtBase, aplicaPrazo, subPrazo, dtPagto, dtDia, folga, filtroGrupo, filtroClasses };
 }
 
+// [24/09/2026 - Alexandre Carvalho] Recorte de previsao: 'N' tira PDV e PREVPDC, 'R' deixa so o PDV
+// (previsao de receita), 'D' deixa so o PREVPDC (previsao de despesa) e 'S' deixa os dois.
+function filtroTpdPrev(prev) {
+  const fora = tpdsPrevFora(prev);
+  return fora.length === 0 ? '1=1' : `M.TPD_ST_CODIGO NOT IN (${fora.map(t => `'${t}'`).join(',')})`;
+}
+
 export default async function fluxoDocsRoutes(app) {
 
   await fluxoPagosRoutes(app);
@@ -48,17 +55,17 @@ export default async function fluxoDocsRoutes(app) {
   //   data    - data EXIBIDA na grid (apos rolagem por dia util)
   //   tipo    - 'CR' (recebimento) ou 'CP' (pagamento)
   //   filiais - csv de filiais (ou '0' = todas)
-  //   prev    - 'S' inclui previsoes (PDV/PREVPDC) | 'N' default exclui
+  //   prev    - 'N' (padrao) sem previsao | 'R' so receita prevista (PDV) | 'D' so despesa prevista (PREVPDC) | 'S' todas
   //
   // Status = REALIZADO p/ TPD efetivo (NFCR, NFCP, ENERGIA, DESDIVS, etc),
   //          PREVISTO  p/ TPDs PDV (recebto previsto) ou PREVPDC (pagto previsto).
-  // Quando prev='N', exclui linhas com TPD em ('PDV','PREVPDC').
+  // Quando prev='N', exclui linhas com TPD em ('PDV','PREVPDC'); 'R' e 'D' excluem so o do outro lado.
   // ==========================================================================
   app.get('/fluxo-previo/docs', { preHandler: [app.authenticate] }, async (req) => {
     const data    = String(req.query.data || '').slice(0, 10);
     const tipo    = String(req.query.tipo || 'CR').toUpperCase();
     const filiais = String(req.query.filiais || '0').replace(/[^0-9,]/g, '') || '0';
-    const prev    = (String(req.query.prev || 'N').toUpperCase() === 'S') ? 'S' : 'N';
+    const prev    = paramPrev(req.query);
     // [21/09/2026 - Alexandre Carvalho] V3: mesmos parametros (e mesma validacao) da matriz
     const { grupo, classes, d1 } = paramsV3(req.query);
 
@@ -74,7 +81,7 @@ export default async function fluxoDocsRoutes(app) {
     const filtroFil = (filiais === '0' || filiais === '')
       ? '1=1'
       : `INSTR(',${filiais},', ',' || TO_CHAR(M.FIL_IN_CODIGO) || ',') > 0`;
-    const filtroPrev = prev === 'S' ? '1=1' : `M.TPD_ST_CODIGO NOT IN ('PDV','PREVPDC')`;
+    const filtroPrev = filtroTpdPrev(prev);
 
     // FIN_VW_CONTASRECEBER e FIN_VW_CONTASPAGAR tem essencialmente as mesmas
     // colunas - so o nome do TPD da fatura difere (FRE_TPD vs FPA_TPD).
@@ -247,7 +254,7 @@ export default async function fluxoDocsRoutes(app) {
     const dataFim = String(req.query.data_fim || '').slice(0, 10);
     const tipo    = String(req.query.tipo || 'CR').toUpperCase();
     const filiais = String(req.query.filiais || '0').replace(/[^0-9,]/g, '') || '0';
-    const prev    = (String(req.query.prev || 'N').toUpperCase() === 'S') ? 'S' : 'N';
+    const prev    = paramPrev(req.query);
     const { grupo, classes, d1 } = paramsV3(req.query);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(dataIni) || !/^\d{4}-\d{2}-\d{2}$/.test(dataFim)) {
       const e = new Error('data_ini e data_fim sao obrigatorios'); e.statusCode = 400; throw e;
@@ -266,7 +273,7 @@ export default async function fluxoDocsRoutes(app) {
                WHERE ${dtBase} BETWEEN ${ini} - ${folga} AND ${fim}
                  AND NVL(M.MOV_CH_SITUACAO,'A') <> 'C'
                  AND ${filiais === '0' ? '1=1' : `INSTR(',${filiais},', ',' || TO_CHAR(M.FIL_IN_CODIGO) || ',') > 0`}
-                 AND ${prev === 'S' ? '1=1' : `M.TPD_ST_CODIGO NOT IN ('PDV','PREVPDC')`}
+                 AND ${filtroTpdPrev(prev)}
                  AND ${filtroGrupo}
                  AND ${filtroClasses})
        WHERE DT_DIA BETWEEN ${ini} AND ${fim}

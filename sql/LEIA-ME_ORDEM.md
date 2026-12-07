@@ -28,7 +28,10 @@ Dentro de cada frente a ordem é a do número; entre frentes elas são independe
 3. Financeiro Analítico: `56_fin_analitico_modulo`
 4. Pagamentos: `57_pagamentos_fase1` → `58_pagamentos_fase2` → `57b_patch_pagamentos_arquivos_compartilhados.py`
 5. BXC conta de loja: `60_bxc_dif_adto` → `61_bxc_dif_desconto` → `62_bxc_desc_resto_loja`
+6. Cheques, depois do item 2: `64_cheques_dev_estorna_comissao` (07/12/2026, Ronaldo). Recria a
+   `CCS_P_GFIN_CHQ_DEVOLUCAO` por cima da versão dos scripts 55/56: reaplicar 55 ou 56 depois dele apaga o
+   estorno de comissão na devolução de cheque.
 
 Não existe `sql/59`.
 
-**Para o próximo script, use `64`** — não reaproveite 56, 57, 58 nem 59. (`63_cbc_dif_centavos.sql` aplicado em 07/12/2026: depois do 49, substitui as duas procedures dele.)
+**Para o próximo script, use `65`** — não reaproveite 56, 57, 58 nem 59. (`63_cbc_dif_centavos.sql` aplicado em 07/12/2026: depois do 49, substitui as duas procedures dele. `64_cheques_dev_estorna_comissao.sql` aplicado em 07/12/2026.)

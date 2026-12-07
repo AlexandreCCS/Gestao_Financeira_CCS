@@ -110,6 +110,15 @@ export const MODULOS = {
       { rota: '/credito/carteira', label: 'Carteira de Crédito' },
     ],
   },
+  // [04/12/2026 - Alexandre Carvalho] Inteligencia de Pagamentos: espelho do credito para o CONTAS A PAGAR (sql/57, modulo PAGAMENTOS)
+  PAGAMENTOS: {
+    label: 'Inteligência de Pagamentos',
+    rota:  '/pagamentos/painel',
+    submenus: [
+      { rota: '/pagamentos/painel',   label: 'Painel Executivo' },
+      { rota: '/pagamentos/carteira', label: 'Carteira de Fornecedores' },
+    ],
+  },
 };
 
 // Modulos visiveis do usuario, ordenados, com rota+label resolvidos.

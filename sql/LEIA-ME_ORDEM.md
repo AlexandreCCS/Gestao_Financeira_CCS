@@ -33,7 +33,10 @@ Dentro de cada frente a ordem é a do número; entre frentes elas são independe
    estorno de comissão na devolução de cheque.
 7. Cheques, depois do 64: `65_cheques_dev_repasse_outra_org` (07/12/2026, Alexandre/macmini). Recria a mesma procedure
    (cópia do 64) com o repasse procurado na org do MVFIN do cheque. Reaplicar 55, 56 ou 64 depois dele apaga a correção.
+8. Cheques, depois do 65: `66_cheques_dev_estorna_adiantamento` (07/12/2026, Alexandre/macmini). Contém o 65 e passa a
+   estornar o repasse que é baixa de provisão de adiantamento (MVFIN CHP + MVCPA BAIXAADI + MVFIN ADIANT), se não estiver
+   contabilizado nem conciliado e se o adiantamento não tiver sido usado. Aplicar o 66 dispensa o 65. Reaplicar 55, 56, 64 ou 65 depois dele apaga a correção.
 
 Não existe `sql/59`.
 
-**Para o próximo script, use `66`** — não reaproveite 56, 57, 58 nem 59. (`63_cbc_dif_centavos.sql` aplicado em 07/12/2026: depois do 49, substitui as duas procedures dele. `64_cheques_dev_estorna_comissao.sql` aplicado em 07/12/2026. `65` = repasse em outra org.)
+**Para o próximo script, use `67`** — não reaproveite 56, 57, 58 nem 59. (`63_cbc_dif_centavos.sql` aplicado em 07/12/2026: depois do 49, substitui as duas procedures dele. `64_cheques_dev_estorna_comissao.sql` aplicado em 07/12/2026. `65` = repasse em outra org. `66` = 65 + estorno do repasse de adiantamento.)

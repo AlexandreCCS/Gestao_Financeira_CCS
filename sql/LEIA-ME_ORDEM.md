@@ -31,7 +31,9 @@ Dentro de cada frente a ordem é a do número; entre frentes elas são independe
 6. Cheques, depois do item 2: `64_cheques_dev_estorna_comissao` (07/12/2026, Ronaldo). Recria a
    `CCS_P_GFIN_CHQ_DEVOLUCAO` por cima da versão dos scripts 55/56: reaplicar 55 ou 56 depois dele apaga o
    estorno de comissão na devolução de cheque.
+7. Cheques, depois do 64: `65_cheques_dev_repasse_outra_org` (07/12/2026, Alexandre/macmini). Recria a mesma procedure
+   (cópia do 64) com o repasse procurado na org do MVFIN do cheque. Reaplicar 55, 56 ou 64 depois dele apaga a correção.
 
 Não existe `sql/59`.
 
-**Para o próximo script, use `65`** — não reaproveite 56, 57, 58 nem 59. (`63_cbc_dif_centavos.sql` aplicado em 07/12/2026: depois do 49, substitui as duas procedures dele. `64_cheques_dev_estorna_comissao.sql` aplicado em 07/12/2026.)
+**Para o próximo script, use `66`** — não reaproveite 56, 57, 58 nem 59. (`63_cbc_dif_centavos.sql` aplicado em 07/12/2026: depois do 49, substitui as duas procedures dele. `64_cheques_dev_estorna_comissao.sql` aplicado em 07/12/2026. `65` = repasse em outra org.)

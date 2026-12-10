@@ -134,7 +134,8 @@ export default async function chequesRoutes(app) {
                ${soDig && dig.length <= 9 ? `OR V.AGN = ${Number(dig)} OR V.VALOR = ${Number(dig)}` : ''}
                ${!dinheiro && dig.length >= 5 ? `OR REGEXP_REPLACE(V.AGN_CGC, '[^0-9]', '') LIKE '%${dig}%' OR REGEXP_REPLACE(V.CPFCNPJ, '[^0-9]', '') LIKE '%${dig}%'` : ''})`);
     }
-    const limite = Math.min(Math.max(num(p.limite) || 300, 50), 2000);
+    // [10/12/2026] Quality: exportar = todos os cheques dos filtros (a grade mostra 500 de ~8.500)
+    const limite = Math.min(Math.max(num(p.limite) || 300, 50), p.exportar === '1' ? 20000 : 2000);
     const rows = await megaQuery(`
       SELECT ${COLS}, COUNT(*) OVER () TOTAL
         FROM MEGA.CCS_VW_GFIN_CHQ V

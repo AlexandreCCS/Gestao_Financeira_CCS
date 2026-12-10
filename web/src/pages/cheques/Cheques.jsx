@@ -3,7 +3,8 @@
 // do CMC7, edicao (travada para cheque com movimentacao), exclusao (so sem movimentacao) e historico (ocorrencias do Mega + log do Gestor).
 // Toda gravacao passa por "Simular" antes (procedures CCS_P_GFIN_CHQ_* com P_SIMULAR). Nada aqui baixa, repassa ou deposita: fases F2-F5.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Search, RefreshCw, Loader2, X, Pencil, Trash2, History, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
+import { Plus, Search, RefreshCw, Loader2, X, Pencil, Trash2, History, AlertTriangle, CheckCircle2, Info, Download } from 'lucide-react';
+import * as XLSX from 'xlsx';
 import { api } from '../../api/client';
 import { useFiltroColunas, alineaTxt } from './filtroColunas.jsx';
 
@@ -227,11 +228,45 @@ export default function Cheques() {
   const vis = FC.filtradas;
   const tot = useMemo(() => vis.reduce((a, c) => ({ n: a.n + 1, valor: a.valor + c.valor, pag: a.pag + c.saldo_pag, rec: a.rec + c.saldo_rec }), { n: 0, valor: 0, pag: 0, rec: 0 }), [vis]);
   const filSel = filtros?.filiais?.find(x => String(x.fil) === String(f.fil));
+  // [10/12/2026] Quality: exportar a tela em Excel. Busca TODOS os cheques dos filtros de cima (a grade so carrega os 500 mais recentes)
+  // e aplica os filtros digitados nas colunas, as mesmas regras da grade. Valores como numero e datas como data no Excel.
+  const [exportando, setExportando] = useState(false);
+  const exportar = async () => {
+    setExportando(true); setErro('');
+    try {
+      const r = await api.chqLista({ ...f, limite: 20000, exportar: '1' });
+      const rows = FC.filtrar(r.itens || []);
+      // data = numero serial do Excel (o Date do JS fica com o fuso e o xlsx 0.18 gravava 06/11 como 05/11 23:59)
+      const dt = s => { if (!s) return null; const [y, m, d] = String(s).slice(0, 10).split('-').map(Number); return y ? Date.UTC(y, m - 1, d) / 86400000 + 25569 : null; };
+      const DATAS = ['Data Pré', 'Emissão', 'Cadastro', 'Devolvido em'];
+      const linhas = rows.map(c => ({
+        Seq: c.seq, Org: c.org, Filial: c.fil, 'Data Pré': dt(c.dt_pre), 'Emissão': dt(c.dt_emissao), Cadastro: dt(c.dt_cadastro),
+        'Nº': c.numero, Banco: c.banco, 'Nome do banco': c.banco_nome, 'Agência': c.agencia, Conta: c.conta,
+        Emitente: c.emitente, 'CPF/CNPJ emitente': c.cpfcnpj, 'Cód. cliente': c.agn, Cliente: c.agn_nome, Fantasia: c.agn_fantasia,
+        Valor: c.valor, 'Saldo rec.': c.saldo_rec, 'Saldo pag.': c.saldo_pag,
+        'Situação': SIT[c.situacao]?.[0] || c.situacao, CR: SITCR[c.sit_cr]?.[0] || c.sit_cr || '', 'Status Mega': c.status,
+        'Ocorrência': c.status_txt, Lote: c.lote, 'Motivo da devolução': motivo(c), 'Devolvido em': dt(c.dev_dt), 'Observação': c.obs,
+      }));
+      const ws = XLSX.utils.json_to_sheet(linhas);
+      const cab = Object.keys(linhas[0] || { Seq: 0 });
+      const rng = XLSX.utils.decode_range(ws['!ref'] || 'A1:A1');
+      for (let R = 1; R <= rng.e.r; R++) cab.forEach((h, C) => {
+        const cel = ws[XLSX.utils.encode_cell({ r: R, c: C })]; if (!cel) return;
+        if (cel.t === 'n' && DATAS.includes(h)) cel.z = 'dd/mm/yyyy';
+        else if (cel.t === 'n' && ['Valor', 'Saldo rec.', 'Saldo pag.'].includes(h)) cel.z = '#,##0.00';
+      });
+      ws['!cols'] = cab.map(h => ({ wch: ['Emitente', 'Cliente', 'Fantasia', 'Ocorrência', 'Observação', 'Motivo da devolução', 'Nome do banco'].includes(h) ? 34 : Math.max(9, h.length + 2) }));
+      ws['!autofilter'] = { ref: ws['!ref'] };
+      const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Cheques');
+      XLSX.writeFile(wb, `cheques-${new Date().toISOString().slice(0, 10)}${f.fil ? `-fil${f.fil}` : ''}.xlsx`);
+    } catch (e) { setErro('Falha ao exportar: ' + (e.detalhe || e.message || e)); }
+    finally { setExportando(false); }
+  };
   return (
     <div className="p-6 space-y-5 max-w-[1500px] mx-auto">
       <div className="flex flex-wrap items-end gap-4">
         <div><h1 className="text-2xl font-semibold text-gray-100 tracking-tight">Cheques</h1><p className="text-sm text-gray-500">Cadastro de cheques recebidos, na mesma tabela da tela do Mega. Clique numa linha para ver o histórico, editar ou excluir.</p></div>
-        <div className="ml-auto flex items-center gap-2"><button className="btn-ghost text-xs" onClick={carregar}><RefreshCw size={14} /> Atualizar</button><button className="btn-prim text-xs" onClick={() => setNovo(true)}><Plus size={14} /> Novo cheque</button></div>
+        <div className="ml-auto flex items-center gap-2"><button className="btn-ghost text-xs" onClick={carregar}><RefreshCw size={14} /> Atualizar</button><button className="btn-ghost text-xs" onClick={exportar} disabled={exportando || !dados} title="Exporta todos os cheques dos filtros (não só os 500 da tela), com os filtros das colunas">{exportando ? <Loader2 size={14} className="animate-spin" /> : <Download size={14} />} Exportar Excel</button><button className="btn-prim text-xs" onClick={() => setNovo(true)}><Plus size={14} /> Novo cheque</button></div>
       </div>
       <div className="card p-4 grid grid-cols-2 md:grid-cols-7 gap-3">
         <label className="text-xs text-gray-400 space-y-1"><span>Filial</span><select className="input" value={f.fil} onChange={e => setF({ ...f, fil: e.target.value })}><option value="">(todas)</option>{(filtros?.filiais || []).map(x => <option key={x.fil} value={x.fil}>{x.fil} · {x.nome} ({fmtN(x.n)})</option>)}</select></label>

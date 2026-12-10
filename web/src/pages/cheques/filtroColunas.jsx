@@ -24,7 +24,9 @@ const casa = (texto, filtro) => {
 export function useFiltroColunas(linhas, cols) {
   const [f, setF] = useState({});
   const ativos = cols.filter(c => c && (f[c.k] || '').trim());
-  const filtradas = useMemo(() => (ativos.length ? (linhas || []).filter(l => ativos.every(c => casa(c.txt(l), f[c.k]))) : (linhas || [])), [linhas, f]);
+  // [10/12/2026] filtrar(): os mesmos filtros das colunas aplicados a outra lista (exportacao de todos os cheques, nao so os da grade)
+  const filtrar = rows => (ativos.length ? (rows || []).filter(l => ativos.every(c => casa(c.txt(l), f[c.k]))) : (rows || []));
+  const filtradas = useMemo(() => filtrar(linhas), [linhas, f]);
   const limpar = () => setF({});
   const linha = (cls = 'px-1 py-1') => (
     <tr className="normal-case tracking-normal">
@@ -32,5 +34,5 @@ export function useFiltroColunas(linhas, cols) {
         ? <input className="w-full min-w-[3rem] bg-ink-900 border border-ink-700 rounded px-1.5 py-0.5 text-[11px] font-normal text-gray-200 outline-none focus:border-prim-500" placeholder={c.ph || 'filtrar'} value={f[c.k] || ''} onChange={e => setF(x => ({ ...x, [c.k]: e.target.value }))} onClick={e => e.stopPropagation()} />
         : (ativos.length ? <button type="button" className="text-[10px] text-prim-400 hover:underline" onClick={limpar} title="Limpar os filtros das colunas">limpar</button> : null)}</th>)}
     </tr>);
-  return { filtradas, linha, ativos: ativos.length, limpar };
+  return { filtradas, filtrar, linha, ativos: ativos.length, limpar };
 }

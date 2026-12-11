@@ -211,7 +211,8 @@ export default function Cheques() {
   const [f, setF] = useState({ fil: '', situacao: '', sit_cr: '', q: '', pre_de: '', pre_ate: '', com_saldo: '' });
   const [dados, setDados] = useState(null); const [erro, setErro] = useState('');
   const [novo, setNovo] = useState(false); const [aberto, setAberto] = useState(null);
-  const carregar = () => { setDados(null); setErro(''); api.chqLista({ ...f, limite: 500 }).then(setDados).catch(e => { setDados({ itens: [], total: 0 }); setErro(e.detalhe || e.message || 'Falha ao carregar.'); }); };
+  const ordRef = useRef(null);   // [11/12/2026] ordenacao da grade tambem no banco: com mais de 500 cheques, os 500 trazidos ja sao os da ordem clicada
+  const carregar = () => { setDados(null); setErro(''); api.chqLista({ ...f, limite: 500, ordem: ordRef.current?.k, dir: ordRef.current?.dir }).then(setDados).catch(e => { setDados({ itens: [], total: 0 }); setErro(e.detalhe || e.message || 'Falha ao carregar.'); }); };
   useEffect(() => { api.chqFiltros().then(r => { setFiltros(r); if (r.filiais?.length && !f.fil) setF(x => ({ ...x, fil: String(r.filiais[0].fil) })); }).catch(e => setErro(e.detalhe || e.message)); }, []);
   useEffect(() => { if (filtros) carregar(); }, [filtros, f.fil, f.situacao, f.sit_cr, f.com_saldo, f.pre_de, f.pre_ate]);
   const itens = dados?.itens || [];
@@ -219,13 +220,15 @@ export default function Cheques() {
   const temDev = itens.some(c => c.status === 'D' || c.dev_alinea);
   const motivo = c => (c.status === 'D' || c.dev_alinea ? (alineaTxt(c.dev_alinea) || 'não informado') : '');
   const FC = useFiltroColunas(itens, [
-    { k: 'seq', txt: c => c.seq }, { k: 'fil', txt: c => c.fil }, { k: 'pre', txt: c => fmtBr(c.dt_pre) }, { k: 'num', txt: c => c.numero },
-    { k: 'bco', txt: c => `${c.banco} / ${c.agencia} / ${c.conta}` }, { k: 'emi', txt: c => c.emitente }, { k: 'cli', txt: c => `${c.agn} ${c.agn_nome} ${c.agn_fantasia}` },
-    { k: 'val', txt: c => fmt(c.valor) }, { k: 'rec', txt: c => fmt(c.saldo_rec) }, { k: 'pag', txt: c => fmt(c.saldo_pag) },
+    { k: 'seq', txt: c => c.seq, ord: c => c.seq }, { k: 'fil', txt: c => c.fil, ord: c => c.fil }, { k: 'pre', txt: c => fmtBr(c.dt_pre), ord: c => c.dt_pre }, { k: 'num', txt: c => c.numero },
+    { k: 'bco', txt: c => `${c.banco} / ${c.agencia} / ${c.conta}` }, { k: 'emi', txt: c => c.emitente }, { k: 'cli', txt: c => `${c.agn} ${c.agn_nome} ${c.agn_fantasia}`, ord: c => c.agn_nome },
+    { k: 'val', txt: c => fmt(c.valor), ord: c => c.valor }, { k: 'rec', txt: c => fmt(c.saldo_rec), ord: c => c.saldo_rec }, { k: 'pag', txt: c => fmt(c.saldo_pag), ord: c => c.saldo_pag },
     { k: 'sit', txt: c => SIT[c.situacao]?.[0] || c.situacao }, { k: 'cr', txt: c => SITCR[c.sit_cr]?.[0] || '' },
     ...(temDev ? [{ k: 'mot', txt: motivo }] : []),
   ]);
   const vis = FC.filtradas;
+  // so volta ao banco quando a lista veio cortada (total > trazidos); senao a ordenacao da tela ja basta
+  useEffect(() => { const antes = ordRef.current; ordRef.current = FC.ordem; if (antes !== FC.ordem && dados && dados.total > itens.length) carregar(); }, [FC.ordem]);
   const tot = useMemo(() => vis.reduce((a, c) => ({ n: a.n + 1, valor: a.valor + c.valor, pag: a.pag + c.saldo_pag, rec: a.rec + c.saldo_rec }), { n: 0, valor: 0, pag: 0, rec: 0 }), [vis]);
   const filSel = filtros?.filiais?.find(x => String(x.fil) === String(f.fil));
   // [10/12/2026] Quality: exportar a tela em Excel. Busca TODOS os cheques dos filtros de cima (a grade so carrega os 500 mais recentes)
@@ -234,7 +237,7 @@ export default function Cheques() {
   const exportar = async () => {
     setExportando(true); setErro('');
     try {
-      const r = await api.chqLista({ ...f, limite: 20000, exportar: '1' });
+      const r = await api.chqLista({ ...f, limite: 20000, exportar: '1', ordem: FC.ordem?.k, dir: FC.ordem?.dir });
       const rows = FC.filtrar(r.itens || []);
       // data = numero serial do Excel (o Date do JS fica com o fuso e o xlsx 0.18 gravava 06/11 como 05/11 23:59)
       const dt = s => { if (!s) return null; const [y, m, d] = String(s).slice(0, 10).split('-').map(Number); return y ? Date.UTC(y, m - 1, d) / 86400000 + 25569 : null; };
@@ -290,7 +293,7 @@ export default function Cheques() {
         <div className="card overflow-auto">
           <table className="w-full text-xs">
             <thead className="text-gray-500 uppercase tracking-wider text-[10px]"><tr>
-              {['Seq', 'Fil', 'Data Pré', 'Nº', 'Banco / ag / conta', 'Emitente', 'Cliente', 'Valor', 'Saldo rec.', 'Saldo pag.', 'Situação', 'CR', ...(temDev ? ['Motivo da devolução'] : [])].map(h => <th key={h} className="text-left px-3 py-2 whitespace-nowrap">{h}</th>)}</tr>
+              {[['Seq', 'seq'], ['Fil', 'fil'], ['Data Pré', 'pre'], ['Nº', 'num'], ['Banco / ag / conta', 'bco'], ['Emitente', 'emi'], ['Cliente', 'cli'], ['Valor', 'val'], ['Saldo rec.', 'rec'], ['Saldo pag.', 'pag'], ['Situação', 'sit'], ['CR', 'cr'], ...(temDev ? [['Motivo da devolução', 'mot']] : [])].map(([h, k]) => FC.cab(h, k, 'text-left px-3 py-2 whitespace-nowrap'))}</tr>
               {FC.linha('px-2 pb-2')}</thead>
             <tbody>{vis.length === 0 && <tr><td colSpan={13} className="px-3 py-6 text-center text-gray-500">Nenhum cheque com os filtros das colunas.</td></tr>}{vis.map(c => (
               <tr key={c.seq} className="border-t border-ink-700 hover:bg-ink-700/40 cursor-pointer" onClick={() => setAberto(c.seq)}>
@@ -309,7 +312,7 @@ export default function Cheques() {
               </tr>))}</tbody>
           </table>
         </div>)}
-      {dados?.total > itens.length && <div className="text-xs text-gray-600">Mostrando os {fmtN(itens.length)} mais recentes de {fmtN(dados.total)}. Use os filtros para refinar.</div>}
+      {dados?.total > itens.length && <div className="text-xs text-gray-600">Mostrando os {fmtN(itens.length)} {FC.ordem ? 'primeiros na ordem escolhida' : 'mais recentes'} de {fmtN(dados.total)}. Use os filtros para refinar.</div>}
       {novo && <Formulario filiais={filtros?.filiais || []} inicial={vazio(filSel)} travado={false} onFechar={() => setNovo(false)} onGravado={r => { setNovo(false); carregar(); if (r.seq) setAberto(r.seq); }} />}
       {aberto && <Detalhe seq={aberto} filiais={filtros?.filiais || []} onFechar={() => setAberto(null)} onMudou={carregar} />}
     </div>

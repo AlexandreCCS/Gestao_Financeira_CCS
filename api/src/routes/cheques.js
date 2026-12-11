@@ -136,11 +136,17 @@ export default async function chequesRoutes(app) {
     }
     // [10/12/2026] Quality: exportar = todos os cheques dos filtros (a grade mostra 500 de ~8.500)
     const limite = Math.min(Math.max(num(p.limite) || 300, 50), p.exportar === '1' ? 20000 : 2000);
+    // [11/12/2026] Quality: ordenar pela coluna clicada na grade (lista branca; texto sem acento e sem caixa; vazios no fim)
+    const AI = c => `NLSSORT(${c}, 'NLS_SORT=GENERIC_M_AI')`;
+    const ORD = { seq: 'V.SEQ', fil: 'V.FIL', pre: 'V.DT_PRE', num: "LPAD(LTRIM(V.NUMERO, '0'), 20, '0')", bco: 'V.BANCO {d}, V.AGENCIA {d}, V.CONTA',
+      emi: AI('V.EMITENTE'), cli: AI('V.AGN_NOME'), val: 'V.VALOR', rec: 'V.SALDO_REC', pag: 'V.SALDO_PAG', sit: 'V.SITUACAO', cr: 'V.SIT_CR', mot: 'DEV_ALINEA' };
+    const dirSql = p.dir === 'desc' ? 'DESC' : 'ASC';
+    const ordSql = Object.hasOwn(ORD, p.ordem || "") ? `${ORD[p.ordem].replace(/\{d\}/g, dirSql)} ${dirSql} NULLS LAST` : '';
     const rows = await megaQuery(`
       SELECT ${COLS}, COUNT(*) OVER () TOTAL
         FROM MEGA.CCS_VW_GFIN_CHQ V
        ${w.length ? 'WHERE ' + w.join(' AND ') : ''}
-       ORDER BY V.DT_PRE DESC, V.SEQ DESC
+       ORDER BY ${ordSql ? ordSql + ', ' : ''}V.DT_PRE DESC, V.SEQ DESC
        FETCH FIRST ${limite} ROWS ONLY`);
     const itens = rows.map(mapa);
     return { itens, total: itens[0]?.total ?? 0, limite };

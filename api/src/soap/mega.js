@@ -159,15 +159,23 @@ export async function getModulosUsuario(gruIn, perm) {
 // GRU_CH_GFIN_CCS / CCS_TB_GFIN_PERM_USU do Gestor. Cada tela do portal vira o modulo do Gestor que as rotas conferem
 // (temModulo); 'gfin_bxc_config' da o administrador SO de Baixas/Conciliacao e PIX (admMods), nunca o perm 'A' do Gestor.
 // Ordem importa: o primeiro prefixo que casar vence.
+// [11/12/2026 - RONALDO FAJAN] + Liberacao e Frete. 'gfin_lib_encargos' = o modulo LIBERA_ENCARGOS inteiro, como no Gestor:
+// a tela Liberacao de Encargos E mudar juros/multa/desconto na baixa sem pedir (substitui a 'gfin_bxc_encargos').
 const PORTAL_TELA_MODULO = [
   ['gfin_chq',             'CHEQUES'],             // gfin_chq, gfin_chq_painel, _baixar_cr, _pagar_cp, _depositos, _devolucoes
   ['gfin_bxc_calculadora', 'CALC_JUROS'],
   ['gfin_bxc_pix',         'PIX_CONCILIA'],
-  ['gfin_bxc_encargos',    'LIBERA_ENCARGOS'],     // Baixar e conciliar: muda juros/multa/desconto sem pedir liberacao
   ['gfin_bxc',             'BAIXAS_CONCILIACAO'],  // gfin_bxc_conciliacao, _cartao, _baixar, _extrato, _config
+  ['gfin_lib_agentes',     'LIBERACAO_AGENTES'],
+  ['gfin_lib_encargos',    'LIBERA_ENCARGOS'],
+  ['gfin_lib',             'LIBERACAO_BAIXA'],     // gfin_lib_baixa, _excalt, _forma, _baixa_param
+  ['gfin_frete',           'FRETE'],               // gfin_frete_aprov
 ];
-export const PORTAL_ADMIN_TELA = 'gfin_bxc_config';
-export const PORTAL_ADMIN_MODS = ['BAIXAS_CONCILIACAO', 'PIX_CONCILIA'];
+// Tela do portal que faz a pessoa administrador de modulos do Gestor (admMods; o perm 'A' do Gestor nunca vem do portal).
+const PORTAL_ADMIN = [
+  ['gfin_bxc_config',      ['BAIXAS_CONCILIACAO', 'PIX_CONCILIA']],
+  ['gfin_lib_baixa_param', ['LIBERACAO_BAIXA']],   // salvar os parametros da Liberacao de Data de Baixa
+];
 
 // Telas 'gfin_*' do usuario no portal -> { modulos: [{codigo,nome,ordem}], admMods: [...], telas: [...] }.
 export async function getAcessoPortal(gruIn) {
@@ -181,6 +189,6 @@ export async function getAcessoPortal(gruIn) {
     const m = PORTAL_TELA_MODULO.find(([p]) => t.startsWith(p));
     if (m) cods.add(m[1]);
   }
-  const admMods = telas.includes(PORTAL_ADMIN_TELA) ? [...PORTAL_ADMIN_MODS] : [];
+  const admMods = [...new Set(PORTAL_ADMIN.filter(([t]) => telas.includes(t)).flatMap(([, mods]) => mods))];
   return { telas, admMods, modulos: [...cods].map((codigo, i) => ({ codigo, nome: codigo, ordem: i + 1 })) };
 }

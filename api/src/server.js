@@ -74,17 +74,38 @@ app.decorate('redis', redis);
 // trava o token do portal abriria o resto do Gestor. Tela nova migrada = prefixo novo aqui.
 const PORTAL_ROTAS = ['/auth/', '/cheques', '/bxc/', '/baixas-conciliacao/', '/calculadora-juros/', '/cb/', '/cbc/', '/pix/',
                       '/fluxo-previo/extrato/'];
+const casaRota = (p, r) => p === r.replace(/\/$/, '') || p.startsWith(r.endsWith('/') ? r : `${r}/`) || p === r;
+// [11/12/2026 - RONALDO FAJAN] Liberacao e Frete no portal. As rotas destas telas so pedem login (no Gestor quem esconde e o
+// menu); para o token do portal o modulo da tela e conferido aqui, senao quem tem so Cheques no portal chamaria a liberacao.
+const PORTAL_ROTAS_MODULO = [
+  ['/liberacao-baixa',   'LIBERACAO_BAIXA'],
+  ['/liberacao-exc',     'LIBERACAO_BAIXA'],
+  ['/liberacao-forma',   'LIBERACAO_BAIXA'],
+  ['/liberacao-agentes', 'LIBERACAO_AGENTES'],
+  ['/frete/',            'FRETE'],
+];
 const rotaDoPortal = (url) => {
   const p = String(url || '').split('?')[0];
-  return PORTAL_ROTAS.some(r => p === r.replace(/\/$/, '') || p.startsWith(r.endsWith('/') ? r : `${r}/`) || p === r);
+  return PORTAL_ROTAS.some(r => casaRota(p, r));
+};
+const moduloDaRotaPortal = (url) => {
+  const p = String(url || '').split('?')[0];
+  const m = PORTAL_ROTAS_MODULO.find(([r]) => casaRota(p, r));
+  return m ? m[1] : undefined;
 };
 
 // Auth middleware
 app.decorate('authenticate', async (req, reply) => {
   try { await req.jwtVerify(); }
   catch { return reply.code(401).send({ error: 'unauthorized' }); }
-  if (req.user?.origem === 'portal' && !rotaDoPortal(req.url)) {
-    return reply.code(403).send({ error: 'fora_do_portal', message: 'Esta rota nao faz parte das telas do Gestor no Portal de Dados.' });
+  if (req.user?.origem === 'portal') {
+    const mod = moduloDaRotaPortal(req.url);
+    if (mod === undefined && !rotaDoPortal(req.url)) {
+      return reply.code(403).send({ error: 'fora_do_portal', message: 'Esta rota nao faz parte das telas do Gestor no Portal de Dados.' });
+    }
+    if (mod && !(req.user.modulos || []).some(m => m.codigo === mod)) {
+      return reply.code(403).send({ error: 'sem_modulo', message: 'Seu usuario nao tem esta tela no Controle de Acesso do Portal de Dados.' });
+    }
   }
 });
 

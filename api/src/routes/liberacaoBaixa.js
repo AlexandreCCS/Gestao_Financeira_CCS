@@ -13,7 +13,8 @@ import { megaQuery, megaExec } from '../soap/mega.js';
 // [23/07/2026 - Alexandre Carvalho] preHandler: bloqueia quem nao for admin
 // (mesmo padrao do modulo de credito) - usado no PUT de parametros.
 async function adminOnly(req, reply) {
-  if (req.user?.perm !== 'A') {
+  // [11/12/2026 - RONALDO FAJAN] ou administrador da Liberacao vindo do Portal de Dados (admMods, tela gfin_lib_baixa_param)
+  if (req.user?.perm !== 'A' && !(req.user?.admMods || []).includes('LIBERACAO_BAIXA')) {
     return reply.code(403).send({ error: 'admin_only',
       message: 'Acesso restrito a administradores.' });
   }

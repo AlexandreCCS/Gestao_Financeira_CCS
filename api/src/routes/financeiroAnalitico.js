@@ -157,7 +157,11 @@ SELECT T.AGN_IN_CODIGO                              AS AGN,
        NVL(BXA.PAGO, 0)                             AS PAGO,
        NVL(T.MOV_BO_SALDOZERADO, 'N')               AS QUITADO,
        NVL(T.MOV_BO_PREVISAO, 'N')                  AS PREVISAO,
-       FRM.FORMAS                                   AS FORMAS
+       FRM.FORMAS                                   AS FORMAS,
+       -- [11/12/2026 macmini] MODALIDADE (Quality: "oficial, com registro no SEFAZ, ou PRO (recibo)"): sigla da nota de entrada
+       -- que gerou o titulo (sql/69, MEGA.CCS_F_GFIN_DOCFISCAL). NULL = PRO. So contas a pagar.
+       ${origem === 'P' ? `MEGA.CCS_F_GFIN_DOCFISCAL(T.ORG_TAB_IN_CODIGO, T.ORG_PAD_IN_CODIGO, T.ORG_IN_CODIGO, T.ORG_TAU_ST_CODIGO,
+                                  T.MOV_TAB_IN_CODIGO, T.MOV_SEQ_IN_CODIGO, T.MOV_IN_NUMLANCTO)` : 'NULL'} AS DOCF
   FROM MEGA.FIN_MOVIMENTO T
   ${soAcresc ? 'JOIN' : 'LEFT JOIN'} ACR ON ACR.SEQ = T.MOV_SEQ_IN_CODIGO AND ACR.LANC = T.MOV_IN_NUMLANCTO
   LEFT JOIN BXA ON BXA.SEQ = T.MOV_SEQ_IN_CODIGO AND BXA.LANC = T.MOV_IN_NUMLANCTO
@@ -200,6 +204,8 @@ ${ge('T.MOV_DT_DATADOCTO', emissao.de)}${le('T.MOV_DT_DATADOCTO', emissao.ate)}`
       quitado: r.QUITADO === 'S', previsao: r.PREVISAO === 'S',
       formas: formasDe(r),
       forma: formasDe(r).map(c => descForma[c] || c).join(' + '),
+      docFiscal: r.DOCF || null,
+      modalidade: origem === 'P' ? (r.DOCF ? 'Oficial' : 'PRO') : null,
     }));
 
     // resumo por agente (o bloco "FORNECEDORES PAGOS COM ACRÉSCIMOS" do relatório do Mega)

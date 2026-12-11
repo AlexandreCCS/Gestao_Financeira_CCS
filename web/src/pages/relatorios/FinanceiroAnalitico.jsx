@@ -115,6 +115,7 @@ export default function FinanceiroAnalitico() {
   const [agnOpc, setAgnOpc]   = useState([]);
   const [agnNome, setAgnNome] = useState('');
   const [forma, setForma]     = useState('');               // [11/12/2026] filtro de forma de pagamento no resultado
+  const [modal, setModal]     = useState('');               // [11/12/2026] modalidade: Oficial (nota na SEFAZ) | PRO (recibo)
   const buscaRef = useRef(null);
 
   useEffect(() => {
@@ -148,7 +149,7 @@ export default function FinanceiroAnalitico() {
     setErro(''); setCarregando(true);
     try {
       const r = await api.faRelatorio(f);
-      setDados(r); setForma('');
+      setDados(r); setForma(''); setModal('');
       setAbertos(false);                       // depois de gerar, o relatório ganha a tela
     } catch (ex) {
       setErro(ex.message || 'Falha ao gerar o relatório.');
@@ -173,19 +174,22 @@ export default function FinanceiroAnalitico() {
     const titulos = !forma ? dados.titulos
       : forma === '__SEM_BAIXA' ? dados.titulos.filter(t => !(t.formas || []).length)
       : dados.titulos.filter(t => (t.formas || []).includes(forma));
+    const tit2 = modal ? titulos.filter(t => t.modalidade === modal) : titulos;
     const mapa = new Map();
-    for (const t of titulos) {
-      const a = mapa.get(t.agn) || { agn: t.agn, agente: t.agente, titulos: 0, valor: 0, acrescimos: 0, fset: new Set() };
+    for (const t of tit2) {
+      const a = mapa.get(t.agn) || { agn: t.agn, agente: t.agente, titulos: 0, valor: 0, acrescimos: 0, fset: new Set(), mset: new Set() };
       a.titulos += 1; a.valor += t.valor; a.acrescimos += t.acrescimos;
       (t.forma ? t.forma.split(' + ') : ['sem baixa']).forEach(x => a.fset.add(x));
+      if (t.modalidade) a.mset.add(t.modalidade);
       mapa.set(t.agn, a);
     }
-    const porAgente = [...mapa.values()].map(({ fset, ...a }) => ({
+    const porAgente = [...mapa.values()].map(({ fset, mset, ...a }) => ({
       ...a, total: a.valor + a.acrescimos, perc: a.valor ? (a.acrescimos / a.valor) * 100 : 0, forma: [...fset].sort().join(' · '),
+      modalidade: [...mset].sort().join(' · '),
     }));
-    const valor = titulos.reduce((x, t) => x + t.valor, 0), acrescimos = titulos.reduce((x, t) => x + t.acrescimos, 0);
-    return { titulos, porAgente, totais: { titulos: titulos.length, agentes: porAgente.length, valor, acrescimos, total: valor + acrescimos, perc: valor ? acrescimos / valor * 100 : 0 } };
-  }, [dados, forma]);
+    const valor = tit2.reduce((x, t) => x + t.valor, 0), acrescimos = tit2.reduce((x, t) => x + t.acrescimos, 0);
+    return { titulos: tit2, porAgente, totais: { titulos: tit2.length, agentes: porAgente.length, valor, acrescimos, total: valor + acrescimos, perc: valor ? acrescimos / valor * 100 : 0 } };
+  }, [dados, forma, modal]);
 
   const linhas = useMemo(() => {
     if (!vis) return [];
@@ -204,13 +208,14 @@ export default function FinanceiroAnalitico() {
     if (!dados) return;
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(vis.porAgente.map(a => ({
-      'Código': a.agn, 'Fornecedor': a.agente, 'Forma de pagamento': a.forma, 'Títulos': a.titulos,
+      'Código': a.agn, 'Fornecedor': a.agente, 'Modalidade': a.modalidade, 'Forma de pagamento': a.forma, 'Títulos': a.titulos,
       'Valor': a.valor, 'Acréscimos': a.acrescimos, 'Total': a.total, '%': Number(a.perc.toFixed(2)),
     }))), 'Por fornecedor');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(vis.titulos.map(t => ({
       'Código': t.agn, 'Fornecedor': t.agente, 'Emissão': dBr(t.emissao), 'Prorrogado': dBr(t.prorrogado),
       'Entrada': dBr(t.entrada), 'Vencimento': dBr(t.vencimento), 'Baixa': dBr(t.dtBaixa),
-      'Tipo Doc.': t.tpd, 'Número Doc.': t.docto, 'Parcela': t.parcela, 'Forma de pagamento': t.forma || 'sem baixa',
+      'Tipo Doc.': t.tpd, 'Número Doc.': t.docto, 'Parcela': t.parcela,
+      'Modalidade': t.modalidade || '', 'Documento fiscal': t.docFiscal || '', 'Forma de pagamento': t.forma || 'sem baixa',
       'Valor': t.valor, 'Acréscimos': t.acrescimos, 'Total': t.valor + t.acrescimos,
       'Situação': t.quitado ? 'Quitado' : 'Em aberto',
     }))), 'Títulos');
@@ -422,6 +427,13 @@ export default function FinanceiroAnalitico() {
                 {(dados.formas || []).map(x => <option key={x.codigo} value={x.codigo}>{x.descricao} ({x.codigo})</option>)}
                 <option value="__SEM_BAIXA">Sem baixa</option>
               </select>
+              {dados.titulos.some(t => t.modalidade) && (
+                <select value={modal} onChange={e => setModal(e.target.value)} className="input py-1.5 text-xs w-auto"
+                  title="Oficial = título de nota fiscal registrada na SEFAZ e lançada no Recebimento do Mega (NF-e, CT-e, NFS-e) · PRO = recibo / sem nota">
+                  <option value="">Modalidade: todas</option>
+                  <option value="Oficial">Oficial (nota na SEFAZ)</option>
+                  <option value="PRO">PRO (recibo)</option>
+                </select>)}
               <span className="text-xs text-gray-500 ml-auto">
                 {linhas.length} {aba === 'resumo' ? 'fornecedor(es)' : 'título(s)'}
               </span>
@@ -433,6 +445,7 @@ export default function FinanceiroAnalitico() {
                   <thead className="sticky top-0 bg-ink-800 border-b border-ink-700 text-xs z-10">
                     <tr>
                       <Th campo="agente"     ordem={ordem} setOrdem={setOrdem}>Fornecedor</Th>
+                      <Th campo="modalidade" ordem={ordem} setOrdem={setOrdem}>Modalidade</Th>
                       <Th campo="forma"      ordem={ordem} setOrdem={setOrdem}>Forma de pagamento</Th>
                       <Th campo="titulos"    ordem={ordem} setOrdem={setOrdem} align="right">Títulos</Th>
                       <Th campo="valor"      ordem={ordem} setOrdem={setOrdem} align="right">Valor</Th>
@@ -448,6 +461,7 @@ export default function FinanceiroAnalitico() {
                           <div className="text-gray-200">{a.agente}</div>
                           <div className="text-[11px] text-gray-600">{a.agn}</div>
                         </td>
+                        <td className="px-3 py-2.5 text-xs text-gray-400">{a.modalidade || '—'}</td>
                         <td className="px-3 py-2.5 text-xs text-gray-400">{a.forma}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums text-gray-400">{a.titulos}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums text-gray-300">{fmt(a.valor)}</td>
@@ -459,7 +473,7 @@ export default function FinanceiroAnalitico() {
                   </tbody>
                   <tfoot className="sticky bottom-0 bg-ink-800 border-t-2 border-ink-700">
                     <tr className="font-semibold">
-                      <td className="px-3 py-3 text-gray-300" colSpan={2}>Total geral</td>
+                      <td className="px-3 py-3 text-gray-300" colSpan={3}>Total geral</td>
                       <td className="px-3 py-3 text-right tabular-nums text-gray-400">{linhas.reduce((s, a) => s + a.titulos, 0)}</td>
                       <td className="px-3 py-3 text-right tabular-nums text-white">{fmt(linhas.reduce((s, a) => s + a.valor, 0))}</td>
                       <td className="px-3 py-3 text-right tabular-nums text-acc-500">{fmt(linhas.reduce((s, a) => s + a.acrescimos, 0))}</td>
@@ -483,6 +497,7 @@ export default function FinanceiroAnalitico() {
                       <Th campo="tpd"        ordem={ordem} setOrdem={setOrdem}>Tipo</Th>
                       <Th campo="docto"      ordem={ordem} setOrdem={setOrdem}>Documento</Th>
                       <Th campo="parcela"    ordem={ordem} setOrdem={setOrdem}>Parc.</Th>
+                      <Th campo="modalidade" ordem={ordem} setOrdem={setOrdem}>Modalidade</Th>
                       <Th campo="forma"      ordem={ordem} setOrdem={setOrdem}>Forma de pagamento</Th>
                       <Th campo="valor"      ordem={ordem} setOrdem={setOrdem} align="right">Valor</Th>
                       <Th campo="acrescimos" ordem={ordem} setOrdem={setOrdem} align="right">Acréscimos</Th>
@@ -503,6 +518,7 @@ export default function FinanceiroAnalitico() {
                         <td className="px-3 py-2 text-gray-500">{t.tpd}</td>
                         <td className="px-3 py-2 text-gray-300">{t.docto}</td>
                         <td className="px-3 py-2 text-gray-500">{t.parcela}</td>
+                        <td className="px-3 py-2 text-xs whitespace-nowrap">{t.modalidade === 'Oficial' ? <span className="text-sky-300" title={t.docFiscal || ''}>Oficial · {t.docFiscal}</span> : t.modalidade ? <span className="text-gray-400">PRO</span> : <span className="text-gray-600">—</span>}</td>
                         <td className="px-3 py-2 text-xs whitespace-nowrap">{t.forma ? <span className="text-gray-300">{t.forma}</span> : <span className="text-gray-600">sem baixa</span>}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-gray-300">{fmt(t.valor)}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-acc-500">{fmt(t.acrescimos)}</td>
@@ -512,7 +528,7 @@ export default function FinanceiroAnalitico() {
                   </tbody>
                   <tfoot className="sticky bottom-0 bg-ink-800 border-t-2 border-ink-700">
                     <tr className="font-semibold">
-                      <td className="px-3 py-3 text-gray-300" colSpan={10}>Total geral · {linhas.length} título(s)</td>
+                      <td className="px-3 py-3 text-gray-300" colSpan={11}>Total geral · {linhas.length} título(s)</td>
                       <td className="px-3 py-3 text-right tabular-nums text-white">{fmt(linhas.reduce((s, t) => s + t.valor, 0))}</td>
                       <td className="px-3 py-3 text-right tabular-nums text-acc-500">{fmt(linhas.reduce((s, t) => s + t.acrescimos, 0))}</td>
                       <td className="px-3 py-3 text-right tabular-nums text-white">{fmt(linhas.reduce((s, t) => s + t.valor + t.acrescimos, 0))}</td>

@@ -124,6 +124,23 @@ WITH ACR AS (
      AND R.MOV_IN_NUMLANCTO = B.MOV_IN_NUMLANCTO AND R.REF_ST_TIPO = B.TREF_ST_CODIGO
    WHERE B.TREF_ST_CODIGO = '${trefBaixa}' AND B.FIL_IN_CODIGO = ${fil}
    GROUP BY R.REF_MOV_SEQ_IN_CODIGO, R.REF_MOV_IN_NUMLANCTO
+), FRM AS (
+  -- [11/12/2026 macmini] FORMA DE PAGAMENTO: tipo de documento do movimento da conta financeira que pagou.
+  -- Cadeia medida no OCPDB493: titulo <-(${trefBaixa}) baixa (TPD DEBITO) -(BXFIN${origem === 'P' ? 'CPA' : 'CRE'})-> mov. da conta (PGTOM, CHP,
+  -- DINCP, DOCTEDP... no pagar; COB, DEPR, PIX, CARCRED... no receber). Titulo com mais de uma baixa lista as formas distintas.
+  SELECT X.SEQ, X.LANC, LISTAGG(X.TPD, ',') WITHIN GROUP (ORDER BY X.TPD) AS FORMAS
+    FROM (SELECT DISTINCT R.REF_MOV_SEQ_IN_CODIGO AS SEQ, R.REF_MOV_IN_NUMLANCTO AS LANC, C.TPD_ST_CODIGO AS TPD
+            FROM MEGA.FIN_MOVIMENTO B
+            JOIN MEGA.FIN_REFERENCIAFIN R
+              ON R.ORG_IN_CODIGO = B.ORG_IN_CODIGO AND R.MOV_SEQ_IN_CODIGO = B.MOV_SEQ_IN_CODIGO
+             AND R.MOV_IN_NUMLANCTO = B.MOV_IN_NUMLANCTO AND R.REF_ST_TIPO = B.TREF_ST_CODIGO
+            JOIN MEGA.FIN_REFERENCIAFIN R2
+              ON R2.ORG_IN_CODIGO = B.ORG_IN_CODIGO AND R2.MOV_SEQ_IN_CODIGO = B.MOV_SEQ_IN_CODIGO
+             AND R2.MOV_IN_NUMLANCTO = B.MOV_IN_NUMLANCTO AND R2.REF_ST_TIPO = 'BXFIN${origem === 'P' ? 'CPA' : 'CRE'}'
+            JOIN MEGA.FIN_MOVIMENTO C
+              ON C.MOV_SEQ_IN_CODIGO = R2.REF_MOV_SEQ_IN_CODIGO AND C.MOV_IN_NUMLANCTO = R2.REF_MOV_IN_NUMLANCTO
+           WHERE B.TREF_ST_CODIGO = '${trefBaixa}' AND B.FIL_IN_CODIGO = ${fil} AND C.TPD_ST_CODIGO IS NOT NULL) X
+   GROUP BY X.SEQ, X.LANC
 )
 SELECT T.AGN_IN_CODIGO                              AS AGN,
        NVL(AG.AGN_ST_NOME, AG.AGN_ST_FANTASIA)      AS AGENTE,
@@ -139,10 +156,12 @@ SELECT T.AGN_IN_CODIGO                              AS AGN,
        NVL(ACR.ACRESC, 0)                           AS ACRESCIMOS,
        NVL(BXA.PAGO, 0)                             AS PAGO,
        NVL(T.MOV_BO_SALDOZERADO, 'N')               AS QUITADO,
-       NVL(T.MOV_BO_PREVISAO, 'N')                  AS PREVISAO
+       NVL(T.MOV_BO_PREVISAO, 'N')                  AS PREVISAO,
+       FRM.FORMAS                                   AS FORMAS
   FROM MEGA.FIN_MOVIMENTO T
   ${soAcresc ? 'JOIN' : 'LEFT JOIN'} ACR ON ACR.SEQ = T.MOV_SEQ_IN_CODIGO AND ACR.LANC = T.MOV_IN_NUMLANCTO
   LEFT JOIN BXA ON BXA.SEQ = T.MOV_SEQ_IN_CODIGO AND BXA.LANC = T.MOV_IN_NUMLANCTO
+  LEFT JOIN FRM ON FRM.SEQ = T.MOV_SEQ_IN_CODIGO AND FRM.LANC = T.MOV_IN_NUMLANCTO
   LEFT JOIN MEGA.GLO_AGENTES AG
     ON AG.AGN_TAB_IN_CODIGO = T.AGN_TAB_IN_CODIGO AND AG.AGN_PAD_IN_CODIGO = T.AGN_PAD_IN_CODIGO
    AND AG.AGN_IN_CODIGO = T.AGN_IN_CODIGO
@@ -162,6 +181,16 @@ ${ge('T.MOV_DT_DATADOCTO', emissao.de)}${le('T.MOV_DT_DATADOCTO', emissao.ate)}`
  FETCH FIRST 5000 ROWS ONLY`;
 
     const rows = await megaQuery(sql);
+    // [11/12/2026] descricao das formas de pagamento presentes no resultado (FIN_TIPO_DOCUMENTO)
+    const codForma = [...new Set(rows.flatMap(r => String(r.FORMAS || '').split(',').filter(Boolean)))]
+      .filter(c => /^[A-Za-z0-9_-]{1,20}$/.test(c));
+    const descForma = {};
+    if (codForma.length) {
+      const ds = await megaQuery(`SELECT TPD_ST_CODIGO AS C, SUBSTR(TPD_ST_DESCRICAO, 1, 60) AS D FROM MEGA.FIN_TIPO_DOCUMENTO
+                                   WHERE TPD_ST_CODIGO IN (${codForma.map(c => `'${c}'`).join(',')})`);
+      for (const d of ds) descForma[d.C] = d.D || d.C;
+    }
+    const formasDe = r => String(r.FORMAS || '').split(',').filter(Boolean);
     const titulos = rows.map(r => ({
       agn: num(r.AGN), agente: r.AGENTE || `Agente ${num(r.AGN)}`,
       emissao: r.EMISSAO || null, prorrogado: r.PRORROGADO || null,
@@ -169,6 +198,8 @@ ${ge('T.MOV_DT_DATADOCTO', emissao.de)}${le('T.MOV_DT_DATADOCTO', emissao.ate)}`
       tpd: r.TPD || '', docto: r.DOCTO || '', parcela: r.PARCELA || '',
       valor: num(r.VALOR), acrescimos: num(r.ACRESCIMOS), pago: num(r.PAGO),
       quitado: r.QUITADO === 'S', previsao: r.PREVISAO === 'S',
+      formas: formasDe(r),
+      forma: formasDe(r).map(c => descForma[c] || c).join(' + '),
     }));
 
     // resumo por agente (o bloco "FORNECEDORES PAGOS COM ACRÉSCIMOS" do relatório do Mega)
@@ -187,6 +218,7 @@ ${ge('T.MOV_DT_DATADOCTO', emissao.de)}${le('T.MOV_DT_DATADOCTO', emissao.ate)}`
 
     return {
       titulos, porAgente,
+      formas: codForma.map(c => ({ codigo: c, descricao: descForma[c] || c })).sort((a, b) => a.descricao.localeCompare(b.descricao, 'pt-BR')),
       totais: {
         titulos: titulos.length, agentes: porAgente.length,
         valor, acrescimos, total: valor + acrescimos,

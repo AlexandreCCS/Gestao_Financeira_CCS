@@ -113,6 +113,7 @@ export default function FinanceiroAnalitico() {
   const [agnBusca, setAgnBusca] = useState('');
   const [agnOpc, setAgnOpc]   = useState([]);
   const [agnNome, setAgnNome] = useState('');
+  const [forma, setForma]     = useState('');               // [11/12/2026] filtro de forma de pagamento no resultado
   const buscaRef = useRef(null);
 
   useEffect(() => {
@@ -146,7 +147,7 @@ export default function FinanceiroAnalitico() {
     setErro(''); setCarregando(true);
     try {
       const r = await api.faRelatorio(f);
-      setDados(r);
+      setDados(r); setForma('');
       setAbertos(false);                       // depois de gerar, o relatório ganha a tela
     } catch (ex) {
       setErro(ex.message || 'Falha ao gerar o relatório.');
@@ -164,40 +165,62 @@ export default function FinanceiroAnalitico() {
     return Object.keys(p).filter(k => !['fil', 'origem'].includes(k) && String(f[k] || '') !== String(p[k] || '')).length;
   }, [f]);
 
+  // [11/12/2026 macmini] forma de pagamento: filtra os titulos e refaz o resumo por fornecedor e os totais
+  // no navegador (mesma conta da API), juntando em cada fornecedor as formas usadas.
+  const vis = useMemo(() => {
+    if (!dados) return null;
+    const titulos = !forma ? dados.titulos
+      : forma === '__SEM_BAIXA' ? dados.titulos.filter(t => !(t.formas || []).length)
+      : dados.titulos.filter(t => (t.formas || []).includes(forma));
+    const mapa = new Map();
+    for (const t of titulos) {
+      const a = mapa.get(t.agn) || { agn: t.agn, agente: t.agente, titulos: 0, valor: 0, acrescimos: 0, fset: new Set() };
+      a.titulos += 1; a.valor += t.valor; a.acrescimos += t.acrescimos;
+      (t.forma ? t.forma.split(' + ') : ['sem baixa']).forEach(x => a.fset.add(x));
+      mapa.set(t.agn, a);
+    }
+    const porAgente = [...mapa.values()].map(({ fset, ...a }) => ({
+      ...a, total: a.valor + a.acrescimos, perc: a.valor ? (a.acrescimos / a.valor) * 100 : 0, forma: [...fset].sort().join(' · '),
+    }));
+    const valor = titulos.reduce((x, t) => x + t.valor, 0), acrescimos = titulos.reduce((x, t) => x + t.acrescimos, 0);
+    return { titulos, porAgente, totais: { titulos: titulos.length, agentes: porAgente.length, valor, acrescimos, total: valor + acrescimos, perc: valor ? acrescimos / valor * 100 : 0 } };
+  }, [dados, forma]);
+
   const linhas = useMemo(() => {
-    if (!dados) return [];
-    const base = aba === 'resumo' ? dados.porAgente : dados.titulos;
+    if (!vis) return [];
+    const base = aba === 'resumo' ? vis.porAgente : vis.titulos;
     const t = busca.trim().toLowerCase();
     const filtrada = !t ? base : base.filter(x =>
       (x.agente || '').toLowerCase().includes(t) ||
       String(x.agn).includes(t) ||
-      (x.docto || '').toLowerCase().includes(t));
+      (x.docto || '').toLowerCase().includes(t) ||
+      (x.forma || '').toLowerCase().includes(t));
     const c = ordem.campo, s = ordem.asc ? 1 : -1;
     return [...filtrada].sort((a, b) => {
       const va = a[c] ?? '', vb = b[c] ?? '';
       if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * s;
       return String(va).localeCompare(String(vb), 'pt-BR') * s;
     });
-  }, [dados, aba, busca, ordem]);
+  }, [vis, aba, busca, ordem]);
 
   function exportar() {
     if (!dados) return;
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dados.porAgente.map(a => ({
-      'Código': a.agn, 'Fornecedor': a.agente, 'Títulos': a.titulos,
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(vis.porAgente.map(a => ({
+      'Código': a.agn, 'Fornecedor': a.agente, 'Forma de pagamento': a.forma, 'Títulos': a.titulos,
       'Valor': a.valor, 'Acréscimos': a.acrescimos, 'Total': a.total, '%': Number(a.perc.toFixed(2)),
     }))), 'Por fornecedor');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dados.titulos.map(t => ({
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(vis.titulos.map(t => ({
       'Código': t.agn, 'Fornecedor': t.agente, 'Emissão': dBr(t.emissao), 'Prorrogado': dBr(t.prorrogado),
       'Entrada': dBr(t.entrada), 'Vencimento': dBr(t.vencimento), 'Baixa': dBr(t.dtBaixa),
-      'Tipo Doc.': t.tpd, 'Número Doc.': t.docto, 'Parcela': t.parcela,
+      'Tipo Doc.': t.tpd, 'Número Doc.': t.docto, 'Parcela': t.parcela, 'Forma de pagamento': t.forma || 'sem baixa',
       'Valor': t.valor, 'Acréscimos': t.acrescimos, 'Total': t.valor + t.acrescimos,
       'Situação': t.quitado ? 'Quitado' : 'Em aberto',
     }))), 'Títulos');
     XLSX.writeFile(wb, `financeiro-analitico-${hoje()}.xlsx`);
   }
 
-  const tot = dados?.totais;
+  const tot = vis?.totais;
   const filNome = filiais.find(x => String(x.fil) === String(f.fil))?.nome || '';
 
   return (
@@ -373,7 +396,7 @@ export default function FinanceiroAnalitico() {
       )}
 
       {/* resultado */}
-      {dados && tot.titulos > 0 && (
+      {dados && dados.totais.titulos > 0 && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <Kpi label="Valor" valor={moeda(tot.valor)} sub={`${tot.titulos} título${tot.titulos > 1 ? 's' : ''}`} />
@@ -397,6 +420,11 @@ export default function FinanceiroAnalitico() {
                 <input ref={buscaRef} value={busca} onChange={e => setBusca(e.target.value)}
                   placeholder="Filtrar por nome, código ou documento…" className="input py-1.5 text-xs pl-8" />
               </div>
+              <select value={forma} onChange={e => setForma(e.target.value)} className="input py-1.5 text-xs w-auto" title="forma de pagamento: tipo do movimento da conta financeira que baixou o título">
+                <option value="">Forma de pagamento: todas</option>
+                {(dados.formas || []).map(x => <option key={x.codigo} value={x.codigo}>{x.descricao} ({x.codigo})</option>)}
+                <option value="__SEM_BAIXA">Sem baixa</option>
+              </select>
               <span className="text-xs text-gray-500 ml-auto">
                 {linhas.length} {aba === 'resumo' ? 'fornecedor(es)' : 'título(s)'}
               </span>
@@ -408,6 +436,7 @@ export default function FinanceiroAnalitico() {
                   <thead className="sticky top-0 bg-ink-800 border-b border-ink-700 text-xs z-10">
                     <tr>
                       <Th campo="agente"     ordem={ordem} setOrdem={setOrdem}>Fornecedor</Th>
+                      <Th campo="forma"      ordem={ordem} setOrdem={setOrdem}>Forma de pagamento</Th>
                       <Th campo="titulos"    ordem={ordem} setOrdem={setOrdem} align="right">Títulos</Th>
                       <Th campo="valor"      ordem={ordem} setOrdem={setOrdem} align="right">Valor</Th>
                       <Th campo="acrescimos" ordem={ordem} setOrdem={setOrdem} align="right">Acréscimos</Th>
@@ -422,6 +451,7 @@ export default function FinanceiroAnalitico() {
                           <div className="text-gray-200">{a.agente}</div>
                           <div className="text-[11px] text-gray-600">{a.agn}</div>
                         </td>
+                        <td className="px-3 py-2.5 text-xs text-gray-400">{a.forma}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums text-gray-400">{a.titulos}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums text-gray-300">{fmt(a.valor)}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums text-acc-500 font-medium">{fmt(a.acrescimos)}</td>
@@ -432,7 +462,7 @@ export default function FinanceiroAnalitico() {
                   </tbody>
                   <tfoot className="sticky bottom-0 bg-ink-800 border-t-2 border-ink-700">
                     <tr className="font-semibold">
-                      <td className="px-3 py-3 text-gray-300">Total geral</td>
+                      <td className="px-3 py-3 text-gray-300" colSpan={2}>Total geral</td>
                       <td className="px-3 py-3 text-right tabular-nums text-gray-400">{linhas.reduce((s, a) => s + a.titulos, 0)}</td>
                       <td className="px-3 py-3 text-right tabular-nums text-white">{fmt(linhas.reduce((s, a) => s + a.valor, 0))}</td>
                       <td className="px-3 py-3 text-right tabular-nums text-acc-500">{fmt(linhas.reduce((s, a) => s + a.acrescimos, 0))}</td>
@@ -456,6 +486,7 @@ export default function FinanceiroAnalitico() {
                       <Th campo="tpd"        ordem={ordem} setOrdem={setOrdem}>Tipo</Th>
                       <Th campo="docto"      ordem={ordem} setOrdem={setOrdem}>Documento</Th>
                       <Th campo="parcela"    ordem={ordem} setOrdem={setOrdem}>Parc.</Th>
+                      <Th campo="forma"      ordem={ordem} setOrdem={setOrdem}>Forma de pagamento</Th>
                       <Th campo="valor"      ordem={ordem} setOrdem={setOrdem} align="right">Valor</Th>
                       <Th campo="acrescimos" ordem={ordem} setOrdem={setOrdem} align="right">Acréscimos</Th>
                       <Th                     ordem={ordem} setOrdem={setOrdem} align="right">Total</Th>
@@ -475,6 +506,7 @@ export default function FinanceiroAnalitico() {
                         <td className="px-3 py-2 text-gray-500">{t.tpd}</td>
                         <td className="px-3 py-2 text-gray-300">{t.docto}</td>
                         <td className="px-3 py-2 text-gray-500">{t.parcela}</td>
+                        <td className="px-3 py-2 text-xs whitespace-nowrap">{t.forma ? <span className="text-gray-300">{t.forma}</span> : <span className="text-gray-600">sem baixa</span>}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-gray-300">{fmt(t.valor)}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-acc-500">{fmt(t.acrescimos)}</td>
                         <td className="px-3 py-2 text-right tabular-nums text-gray-200">{fmt(t.valor + t.acrescimos)}</td>
@@ -483,7 +515,7 @@ export default function FinanceiroAnalitico() {
                   </tbody>
                   <tfoot className="sticky bottom-0 bg-ink-800 border-t-2 border-ink-700">
                     <tr className="font-semibold">
-                      <td className="px-3 py-3 text-gray-300" colSpan={9}>Total geral · {linhas.length} título(s)</td>
+                      <td className="px-3 py-3 text-gray-300" colSpan={10}>Total geral · {linhas.length} título(s)</td>
                       <td className="px-3 py-3 text-right tabular-nums text-white">{fmt(linhas.reduce((s, t) => s + t.valor, 0))}</td>
                       <td className="px-3 py-3 text-right tabular-nums text-acc-500">{fmt(linhas.reduce((s, t) => s + t.acrescimos, 0))}</td>
                       <td className="px-3 py-3 text-right tabular-nums text-white">{fmt(linhas.reduce((s, t) => s + t.valor + t.acrescimos, 0))}</td>

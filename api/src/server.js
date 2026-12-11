@@ -69,10 +69,23 @@ await app.register(rateLimit, {
 const redis = process.env.REDIS_URL ? new IORedis(process.env.REDIS_URL) : createMemRedis();
 app.decorate('redis', redis);
 
+// [11/12/2026 - RONALDO FAJAN] Token aberto pelo Portal de Dados Quality (/auth/portal, origem 'portal'): so vale nas rotas
+// das telas migradas para o portal (Cheques e Baixas/Conciliacao). Algumas rotas daqui so pedem login (sem modulo); sem esta
+// trava o token do portal abriria o resto do Gestor. Tela nova migrada = prefixo novo aqui.
+const PORTAL_ROTAS = ['/auth/', '/cheques', '/bxc/', '/baixas-conciliacao/', '/calculadora-juros/', '/cb/', '/cbc/', '/pix/',
+                      '/fluxo-previo/extrato/'];
+const rotaDoPortal = (url) => {
+  const p = String(url || '').split('?')[0];
+  return PORTAL_ROTAS.some(r => p === r.replace(/\/$/, '') || p.startsWith(r.endsWith('/') ? r : `${r}/`) || p === r);
+};
+
 // Auth middleware
 app.decorate('authenticate', async (req, reply) => {
   try { await req.jwtVerify(); }
   catch { return reply.code(401).send({ error: 'unauthorized' }); }
+  if (req.user?.origem === 'portal' && !rotaDoPortal(req.url)) {
+    return reply.code(403).send({ error: 'fora_do_portal', message: 'Esta rota nao faz parte das telas do Gestor no Portal de Dados.' });
+  }
 });
 
 // Healthcheck

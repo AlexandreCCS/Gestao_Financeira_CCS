@@ -56,7 +56,8 @@ export default async function conciliacaoPixRoutes(app) {
     if (!temModulo(req.user, MOD)) return reply.code(403).send({ error: 'sem_modulo', message: 'Seu usuario nao tem o modulo Conciliacao PIX.' });
     if (!Number.isInteger(Number(req.user?.sub)) || Number(req.user.sub) <= 0) return reply.code(403).send({ error: 'sem_usuario_mega', message: 'Sessao sem usuario do Mega. Entre de novo.' });
   };
-  const soAdmin = async (req, reply) => { if (!isAdmin(req.user)) return reply.code(403).send({ error: 'so_admin', message: 'Somente administrador.' }); };
+  // [11/12/2026 - RONALDO FAJAN] admin do Gestor (perm 'A') OU administrador deste modulo vindo do Portal de Dados (admMods, tela gfin_bxc_config)
+  const soAdmin = async (req, reply) => { if (!isAdmin(req.user) && !(req.user?.admMods || []).includes(MOD)) return reply.code(403).send({ error: 'so_admin', message: 'Somente administrador.' }); };
   const opera = { preHandler: [app.authenticate, podeOperar] };
   const admin = { preHandler: [app.authenticate, soAdmin] };
   const login = req => ascii(req.user.login || req.user.nome || '', 60);

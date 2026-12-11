@@ -153,3 +153,34 @@ export async function getModulosUsuario(gruIn, perm) {
     ordem:  Number(r.MOD_IN_ORDEM)
   }));
 }
+
+// [11/12/2026 - RONALDO FAJAN] Login pelo Portal de Dados Quality (telas do Gestor migradas para o portal, grupo "Gestor
+// Financeiro"). Ali quem manda e o Controle de Acesso do PORTAL (MEGA.CCS_TB_BI_IND_ACESSO, telas 'gfin_*'), nao o
+// GRU_CH_GFIN_CCS / CCS_TB_GFIN_PERM_USU do Gestor. Cada tela do portal vira o modulo do Gestor que as rotas conferem
+// (temModulo); 'gfin_bxc_config' da o administrador SO de Baixas/Conciliacao e PIX (admMods), nunca o perm 'A' do Gestor.
+// Ordem importa: o primeiro prefixo que casar vence.
+const PORTAL_TELA_MODULO = [
+  ['gfin_chq',             'CHEQUES'],             // gfin_chq, gfin_chq_painel, _baixar_cr, _pagar_cp, _depositos, _devolucoes
+  ['gfin_bxc_calculadora', 'CALC_JUROS'],
+  ['gfin_bxc_pix',         'PIX_CONCILIA'],
+  ['gfin_bxc_encargos',    'LIBERA_ENCARGOS'],     // Baixar e conciliar: muda juros/multa/desconto sem pedir liberacao
+  ['gfin_bxc',             'BAIXAS_CONCILIACAO'],  // gfin_bxc_conciliacao, _cartao, _baixar, _extrato, _config
+];
+export const PORTAL_ADMIN_TELA = 'gfin_bxc_config';
+export const PORTAL_ADMIN_MODS = ['BAIXAS_CONCILIACAO', 'PIX_CONCILIA'];
+
+// Telas 'gfin_*' do usuario no portal -> { modulos: [{codigo,nome,ordem}], admMods: [...], telas: [...] }.
+export async function getAcessoPortal(gruIn) {
+  const rows = await megaQuery(`SELECT A.TELA
+                                  FROM MEGA.CCS_TB_BI_IND_ACESSO A
+                                 WHERE A.GRU_IN_CODIGO = ${Number(gruIn)}
+                                   AND SUBSTR(A.TELA, 1, 5) = 'gfin_'`);
+  const telas = rows.map(r => String(r.TELA));
+  const cods = new Set();
+  for (const t of telas) {
+    const m = PORTAL_TELA_MODULO.find(([p]) => t.startsWith(p));
+    if (m) cods.add(m[1]);
+  }
+  const admMods = telas.includes(PORTAL_ADMIN_TELA) ? [...PORTAL_ADMIN_MODS] : [];
+  return { telas, admMods, modulos: [...cods].map((codigo, i) => ({ codigo, nome: codigo, ordem: i + 1 })) };
+}

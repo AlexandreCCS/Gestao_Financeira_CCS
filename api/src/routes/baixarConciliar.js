@@ -1181,7 +1181,8 @@ export default async function baixarConciliarRoutes(app) {
     if (!Number.isInteger(Number(req.user?.sub)) || Number(req.user.sub) <= 0) return reply.code(403).send({ error: 'sem_usuario_mega', message: 'Sessao sem usuario do Mega. Entre de novo.' });
   };
   const podeLiberar = async (req, reply) => { if (!temModulo(req.user, MOD_ENCARGOS)) return reply.code(403).send({ error: 'sem_modulo', message: 'Liberar encargos exige o modulo Liberacao de Encargos.' }); };
-  const soAdmin = async (req, reply) => { if (!isAdmin(req.user)) return reply.code(403).send({ error: 'so_admin', message: 'Somente administrador.' }); };
+  // [11/12/2026 - RONALDO FAJAN] admin do Gestor (perm 'A') OU administrador deste modulo vindo do Portal de Dados (admMods, tela gfin_bxc_config)
+  const soAdmin = async (req, reply) => { if (!isAdmin(req.user) && !(req.user?.admMods || []).includes(MOD_OPERA)) return reply.code(403).send({ error: 'so_admin', message: 'Somente administrador.' }); };
   const ctxDe = (req, simular) => ({ usu: Number(req.user.sub), login: req.user.login || req.user.nome || '', origem: 'T', simular: !!simular });
   const auth = { preHandler: [app.authenticate] };
   const opera = { preHandler: [app.authenticate, podeOperar] };

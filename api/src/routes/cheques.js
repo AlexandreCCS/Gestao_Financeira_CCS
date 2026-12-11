@@ -108,6 +108,7 @@ export default async function chequesRoutes(app) {
     if (p.status) w.push(`V.STATUS = '${p.status === 'D' ? 'D' : 'B'}'`);
     if (p.seq) w.push(`V.SEQ = ${num(p.seq)}`);
     const q = ascii(p.q || '', 60).toUpperCase();
+    let rankSql = '';
     if (q) {
       const dig = q.replace(/\D/g, '');
       // [03/12/2026] Quality: busca por VALOR e por CODIGO DO AGENTE (cheque de teste 10,00 do agente 1000 nao aparecia).
@@ -121,14 +122,13 @@ export default async function chequesRoutes(app) {
       // Sem cheque com o numero exato, segue a busca ampla abaixo (parte do numero, conta, seq, agente, valor, CNPJ).
       // [07/12/2026] Quality: "1000" e numero de cheque (001000) E codigo de agente; so o numero exato escondia os cheques do agente 1000.
       // A busca exata agora e numero exato OU codigo do agente exato.
+      // [11/12/2026] Quality: com filial escolhida o numero exato nao existia e caia na busca ampla; sem filial vinha SO o exato.
+      // Agora sempre a busca ampla (exato + parte do numero + seq/agente/valor) e o numero EXATO vem primeiro, depois quem CONTEM o numero,
+      // depois seq/agente iguais, e por ultimo o resto (ex.: seq 2224 acha o cheque 900326 - e o SEQ dele, nao o numero).
       const num0 = soDig ? dig.replace(/^0+/, '') : '';
-      let exatoOk = false;
-      if (num0) {
-        const exato = `(LTRIM(V.NUMERO, '0') = '${num0}'${dig.length <= 9 ? ` OR V.AGN = ${Number(dig)}` : ''})`;
-        const n = Number((await megaQuery(`SELECT COUNT(*) N FROM MEGA.CCS_VW_GFIN_CHQ V WHERE ${[...w, exato].join(' AND ')}`))[0]?.N) || 0;
-        if (n > 0) { w.push(exato); exatoOk = true; }
-      }
-      if (!exatoOk) w.push(`(UPPER(V.EMITENTE) LIKE '%${q}%' OR UPPER(V.AGN_NOME) LIKE '%${q}%' OR UPPER(V.AGN_FANTASIA) LIKE '%${q}%'
+      if (num0) rankSql = `CASE WHEN LTRIM(V.NUMERO, '0') = '${num0}' THEN 0 WHEN LTRIM(V.NUMERO, '0') LIKE '%${num0}%' THEN 1
+                              WHEN V.SEQ = ${Number(dig) || 0}${dig.length <= 9 ? ` OR V.AGN = ${Number(dig)}` : ''} THEN 2 ELSE 3 END`;
+      w.push(`(UPPER(V.EMITENTE) LIKE '%${q}%' OR UPPER(V.AGN_NOME) LIKE '%${q}%' OR UPPER(V.AGN_FANTASIA) LIKE '%${q}%'
                ${dinheiro && Number.isFinite(val) ? `OR V.VALOR = ${val}` : ''}
                ${dig && !dinheiro ? `OR LTRIM(V.NUMERO, '0') LIKE '%${dig.replace(/^0+/, '')}%' OR V.CONTA LIKE '%${dig}%' OR V.SEQ = ${Number(dig) || 0}` : ''}
                ${soDig && dig.length <= 9 ? `OR V.AGN = ${Number(dig)} OR V.VALOR = ${Number(dig)}` : ''}
@@ -146,7 +146,7 @@ export default async function chequesRoutes(app) {
       SELECT ${COLS}, COUNT(*) OVER () TOTAL
         FROM MEGA.CCS_VW_GFIN_CHQ V
        ${w.length ? 'WHERE ' + w.join(' AND ') : ''}
-       ORDER BY ${ordSql ? ordSql + ', ' : ''}V.DT_PRE DESC, V.SEQ DESC
+       ORDER BY ${ordSql ? ordSql + ', ' : rankSql ? rankSql + ', ' : ''}V.DT_PRE DESC, V.SEQ DESC
        FETCH FIRST ${limite} ROWS ONLY`);
     const itens = rows.map(mapa);
     return { itens, total: itens[0]?.total ?? 0, limite };

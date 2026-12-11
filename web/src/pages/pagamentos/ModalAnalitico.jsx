@@ -12,6 +12,15 @@ import { ClasseBadge } from '../credito/CarteiraCredito.jsx';
 const fmt  = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN = v => Number(v || 0).toLocaleString('pt-BR');
 const dBR  = s => s ? s.split('-').reverse().join('/') : '—';
+// [11/12/2026] "Filtrar nao pesquisa" (devolutiva Quality): a busca olhava o dado cru (2026-11-26, 1234.56). Agora cada valor entra
+// tambem como aparece na tela: data dd/mm/aaaa e numero no formato brasileiro (1.234,56 / 1234,56 / R$ 1.234,56).
+const textoBusca = l => Object.values(l).map(v => {
+  if (v == null) return '';
+  if (typeof v === 'number') return [String(v), v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
+    v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false }), fmtN(v), fmt(v)].join(' ');
+  const t = String(v);
+  return /^\d{4}-\d{2}-\d{2}/.test(t) ? `${t} ${dBR(t.slice(0, 10))}` : t;
+}).join(' | ').toLowerCase();
 
 export default function ModalAnalitico({ tipo, chave, onClose, titulo }) {
   const nav = useNavigate();
@@ -23,7 +32,7 @@ export default function ModalAnalitico({ tipo, chave, onClose, titulo }) {
     if (!r) return [];
     if (!busca.trim()) return r.linhas;
     const q = busca.toLowerCase();
-    return r.linhas.filter(l => Object.values(l).some(v => String(v ?? '').toLowerCase().includes(q)));
+    return r.linhas.filter(l => textoBusca(l).includes(q));
   }, [r, busca]);
   const totalFiltro = useMemo(() => linhas.reduce((x, l) => x + Number(l.saldo ?? l.valor ?? 0), 0), [linhas]);
 
@@ -42,7 +51,7 @@ export default function ModalAnalitico({ tipo, chave, onClose, titulo }) {
             <div className="text-sm font-semibold text-prim-400">{r?.titulo || titulo || 'Analítico'}</div>
             <div className="text-xs text-gray-400">{r ? <>{fmtN(r.qt)} linha(s) · total {fmt(r.total)}{busca && <> · filtro: {fmtN(linhas.length)} linha(s), {fmt(totalFiltro)}</>}{r.qt >= 3000 && ' · lista limitada a 3.000 linhas'}</> : 'Carregando...'}</div>
           </div>
-          <div className="flex items-center gap-2 bg-ink-800 px-2 rounded"><Search size={14} className="text-gray-500" /><input className="bg-transparent outline-none py-1 text-sm w-48" placeholder="Filtrar..." value={busca} onChange={e => setBusca(e.target.value)} /></div>
+          <div className="flex items-center gap-2 bg-ink-800 px-2 rounded"><Search size={14} className="text-gray-500" /><input className="bg-transparent outline-none py-1 text-sm w-48" placeholder="Filtrar (nome, documento, data, valor)..." value={busca} onChange={e => setBusca(e.target.value)} /></div>
           <button className="btn-ghost" onClick={exportXlsx} disabled={!linhas.length}><FileSpreadsheet size={16} /> Excel</button>
           <button className="btn-ghost" onClick={onClose}><X size={16} /></button>
         </div>

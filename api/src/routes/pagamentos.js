@@ -7,6 +7,8 @@
 //   GET /pagamentos/carteira         - todos os fornecedores pontuados
 //   GET /pagamentos/fornecedor/:agn  - ficha do fornecedor (score, carteira ao vivo, serie, titulos, pagamentos)
 //   GET /pagamentos/parametros (admin) / PUT - pesos e faixas
+// [11/12/2026 macmini] PREVPDC (previsao de pedido de compra) fora de tudo e vencimento pelo proximo dia util
+// (MEGA.CCS_F_GFIN_DIA_UTIL, sql/68) - devolutiva da Quality de 08/12.
 // Regra de leitura: REAL = titulos reconhecidos (MOV_BO_TITRECONHECIDO='S'); NAO RECONHECIDOS
 // ficam sempre separados (*_nr); GRUPO = whitelist interna (CH_GRUPO='S') fica fora das medias.
 import { megaQuery, megaExec } from '../soap/mega.js';
@@ -63,14 +65,14 @@ export default async function pagamentosRoutes(app) {
          GROUP BY SNAP_DT ORDER BY SNAP_DT`),
       // forecast de desembolso por semana (8 semanas) + atraso medio ponderado - AO VIVO, real, terceiros
       megaQuery(`
-        SELECT FLOOR((TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) - TRUNC(SYSDATE)) / 7) AS SEM,
+        SELECT FLOOR((MEGA.CCS_F_GFIN_DIA_UTIL(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) - TRUNC(SYSDATE)) / 7) AS SEM,
                SUM(C.SALDO_EM_ABERTO) AS VL, COUNT(*) AS QT
           FROM MEGA.FIN_VW_CONTASPAGAR C
-         WHERE C.SALDO_EM_ABERTO > 0 AND NVL(C.MOV_BO_TITRECONHECIDO,'N') = 'S'
+         WHERE C.SALDO_EM_ABERTO > 0 AND NVL(C.TPD_ST_CODIGO,'#') <> 'PREVPDC' AND NVL(C.MOV_BO_TITRECONHECIDO,'N') = 'S'
            AND C.AGN_IN_CODIGO NOT IN ${GRUPO}
-           AND TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) >= TRUNC(SYSDATE)
-           AND TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) <  TRUNC(SYSDATE) + 56
-         GROUP BY FLOOR((TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) - TRUNC(SYSDATE)) / 7)
+           AND MEGA.CCS_F_GFIN_DIA_UTIL(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) >= TRUNC(SYSDATE)
+           AND MEGA.CCS_F_GFIN_DIA_UTIL(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) <  TRUNC(SYSDATE) + 56
+         GROUP BY FLOOR((MEGA.CCS_F_GFIN_DIA_UTIL(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) - TRUNC(SYSDATE)) / 7)
          ORDER BY 1`),
       // recebimento previsto 30 dias (contas a receber, clientes externos do modulo de credito) para o gap de caixa
       megaQuery(`
@@ -87,15 +89,15 @@ export default async function pagamentosRoutes(app) {
         SELECT C.FIL_IN_CODIGO AS FIL,
                COUNT(DISTINCT CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='S' THEN C.AGN_IN_CODIGO END) AS QT_FORN,
                SUM(CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='S' THEN C.SALDO_EM_ABERTO ELSE 0 END) AS VL_TOTAL,
-               SUM(CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='S' AND NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO) < TRUNC(SYSDATE) THEN C.SALDO_EM_ABERTO ELSE 0 END) AS VL_VENCIDO,
-               SUM(CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='S' AND NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO) < TRUNC(SYSDATE)
-                         AND TRUNC(SYSDATE)-TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) <= 30 THEN C.SALDO_EM_ABERTO ELSE 0 END) AS D1_30,
-               SUM(CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='S' AND TRUNC(SYSDATE)-TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) BETWEEN 31 AND 60 THEN C.SALDO_EM_ABERTO ELSE 0 END) AS D31_60,
-               SUM(CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='S' AND TRUNC(SYSDATE)-TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) BETWEEN 61 AND 90 THEN C.SALDO_EM_ABERTO ELSE 0 END) AS D61_90,
-               SUM(CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='S' AND TRUNC(SYSDATE)-TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) > 90 THEN C.SALDO_EM_ABERTO ELSE 0 END) AS D90P,
+               SUM(CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='S' AND MEGA.CCS_F_GFIN_DIA_UTIL(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) < TRUNC(SYSDATE) THEN C.SALDO_EM_ABERTO ELSE 0 END) AS VL_VENCIDO,
+               SUM(CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='S' AND MEGA.CCS_F_GFIN_DIA_UTIL(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) < TRUNC(SYSDATE)
+                         AND TRUNC(SYSDATE)-MEGA.CCS_F_GFIN_DIA_UTIL(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) <= 30 THEN C.SALDO_EM_ABERTO ELSE 0 END) AS D1_30,
+               SUM(CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='S' AND TRUNC(SYSDATE)-MEGA.CCS_F_GFIN_DIA_UTIL(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) BETWEEN 31 AND 60 THEN C.SALDO_EM_ABERTO ELSE 0 END) AS D31_60,
+               SUM(CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='S' AND TRUNC(SYSDATE)-MEGA.CCS_F_GFIN_DIA_UTIL(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) BETWEEN 61 AND 90 THEN C.SALDO_EM_ABERTO ELSE 0 END) AS D61_90,
+               SUM(CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='S' AND TRUNC(SYSDATE)-MEGA.CCS_F_GFIN_DIA_UTIL(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) > 90 THEN C.SALDO_EM_ABERTO ELSE 0 END) AS D90P,
                SUM(CASE WHEN NVL(C.MOV_BO_TITRECONHECIDO,'N')='N' THEN C.SALDO_EM_ABERTO ELSE 0 END) AS VL_NR
           FROM MEGA.FIN_VW_CONTASPAGAR C
-         WHERE C.SALDO_EM_ABERTO > 0 AND C.AGN_IN_CODIGO NOT IN ${GRUPO}
+         WHERE C.SALDO_EM_ABERTO > 0 AND NVL(C.TPD_ST_CODIGO,'#') <> 'PREVPDC' AND C.AGN_IN_CODIGO NOT IN ${GRUPO}
          GROUP BY C.FIL_IN_CODIGO ORDER BY VL_VENCIDO DESC`),
       // top 10 credores por vencido real
       megaQuery(`
@@ -161,6 +163,9 @@ export default async function pagamentosRoutes(app) {
       },
       grupo: { qt: num(g.QT), vl_total: num(g.VL_TOTAL), vl_vencido: num(g.VL_VENCIDO), vl_nr: num(g.VL_NR) },
       aging: { d1_30: num(k.D1_30), d31_60: num(k.D31_60), d61_90: num(k.D61_90), d91_180: num(k.D91_180), d180p: num(k.D180P) },
+      // [11/12/2026] faixas a vencer (fotografia): VL_AVENCER_30 = 0-29 d, _60 = 30-59, _90 = 60-89; o resto e 90+
+      aging_avencer: { d0_30: av30, d31_60: num(k.AV60), d61_90: num(k.AV90),
+                       d90p: Math.max(0, num(k.VL_AVENCER) - av30 - num(k.AV60) - num(k.AV90)) },
       por_classe: porClasse,
       evolucao: evolR.map(r => ({
         data: r.DT, vl_total: num(r.VL_TOTAL), vl_vencido: num(r.VL_VENCIDO), vl_nr: num(r.VL_NR),
@@ -174,7 +179,7 @@ export default async function pagamentosRoutes(app) {
       },
       por_filial: filialR.map(r => ({
         fil_id: num(r.FIL), qt_fornecedores: num(r.QT_FORN), vl_total: num(r.VL_TOTAL), vl_vencido: num(r.VL_VENCIDO),
-        pct_vencido: pct(num(r.VL_VENCIDO), num(r.VL_TOTAL)), vl_nr: num(r.VL_NR),
+        pct_vencido: pct(num(r.VL_VENCIDO), num(r.VL_TOTAL)), vl_nr: num(r.VL_NR), vl_avencer: num(r.VL_TOTAL) - num(r.VL_VENCIDO),
         aging: { d1_30: num(r.D1_30), d31_60: num(r.D31_60), d61_90: num(r.D61_90), d90p: num(r.D90P) }
       })),
       top_credores: topR.map(r => ({
@@ -274,9 +279,14 @@ export default async function pagamentosRoutes(app) {
                SUM(CASE WHEN REC='S' AND TRUNC(SYSDATE)-DV BETWEEN 91 AND 180 THEN S ELSE 0 END) AS D91_180,
                SUM(CASE WHEN REC='S' AND TRUNC(SYSDATE)-DV > 180 THEN S ELSE 0 END) AS D180P,
                SUM(CASE WHEN REC='S' AND DV >= TRUNC(SYSDATE) AND DV < TRUNC(SYSDATE)+30 THEN S ELSE 0 END) AS AV30,
+               -- [11/12/2026] faixas A VENCER (devolutiva: "aging nao bate com a tendencia" - o aging so mostrava vencido)
+               SUM(CASE WHEN REC='S' AND DV >= TRUNC(SYSDATE)+30 AND DV < TRUNC(SYSDATE)+60 THEN S ELSE 0 END) AS AV31_60,
+               SUM(CASE WHEN REC='S' AND DV >= TRUNC(SYSDATE)+60 AND DV < TRUNC(SYSDATE)+90 THEN S ELSE 0 END) AS AV61_90,
+               SUM(CASE WHEN REC='S' AND DV >= TRUNC(SYSDATE)+90 THEN S ELSE 0 END) AS AV90P,
+               SUM(CASE WHEN REC='S' AND DV >= TRUNC(SYSDATE) THEN 1 ELSE 0 END) AS QT_AV,
                SUM(CASE WHEN REC='N' THEN S ELSE 0 END) AS SALDO_NR, SUM(CASE WHEN REC='N' THEN 1 ELSE 0 END) AS QT_NR
-          FROM (SELECT NVL(C.MOV_BO_TITRECONHECIDO,'N') REC, TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) DV, C.SALDO_EM_ABERTO S
-                  FROM MEGA.FIN_VW_CONTASPAGAR C WHERE C.AGN_IN_CODIGO = ${agn} AND C.SALDO_EM_ABERTO > 0)`),
+          FROM (SELECT NVL(C.MOV_BO_TITRECONHECIDO,'N') REC, MEGA.CCS_F_GFIN_DIA_UTIL(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) DV, C.SALDO_EM_ABERTO S
+                  FROM MEGA.FIN_VW_CONTASPAGAR C WHERE C.AGN_IN_CODIGO = ${agn} AND C.SALDO_EM_ABERTO > 0 AND NVL(C.TPD_ST_CODIGO,'#') <> 'PREVPDC')`),
       megaQuery(`
         SELECT TO_CHAR(SNAP_DT,'YYYY-MM-DD') AS DT, SALDO_TOTAL, SALDO_VENCIDO, SCORE
           FROM MEGA.CCS_TB_GFIN_FORN_SNAP WHERE AGN_IN_CODIGO = ${agn} AND SNAP_DT >= TRUNC(SYSDATE) - 90 ORDER BY SNAP_DT`),
@@ -284,17 +294,26 @@ export default async function pagamentosRoutes(app) {
         SELECT C.MOV_IN_NUMLANCTO AS LANCTO, C.MOV_ST_DOCUMENTO AS DOC, C.MOV_ST_PARCELA AS PARC, C.TPD_ST_CODIGO AS TPD, C.FIL_IN_CODIGO AS FIL,
                TO_CHAR(C.MOV_DT_VENCTO,'YYYY-MM-DD') AS VENCTO, TO_CHAR(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO),'YYYY-MM-DD') AS PRORROGADO,
                C.MOV_RE_VALOR AS VALOR, C.SALDO_EM_ABERTO AS SALDO,
-               TRUNC(SYSDATE) - TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) AS DIAS,
+               TRUNC(SYSDATE) - MEGA.CCS_F_GFIN_DIA_UTIL(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)) AS DIAS,
                NVL(C.MOV_BO_TITRECONHECIDO,'N') AS REC, SUBSTR(NVL(C.MOV_ST_COMPLHIST,''),1,60) AS HIST
           FROM MEGA.FIN_VW_CONTASPAGAR C
-         WHERE C.AGN_IN_CODIGO = ${agn} AND C.SALDO_EM_ABERTO > 0
+         WHERE C.AGN_IN_CODIGO = ${agn} AND C.SALDO_EM_ABERTO > 0 AND NVL(C.TPD_ST_CODIGO,'#') <> 'PREVPDC'
          ORDER BY NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO)`),
       megaQuery(`
         SELECT * FROM (
           SELECT TO_CHAR(B.MOV_DT_DATADOCTO,'YYYY-MM-DD') AS DT, B.MOV_RE_VALOR AS VALOR, T.MOV_ST_DOCUMENTO AS DOC, T.MOV_ST_PARCELA AS PARC,
                  TO_CHAR(NVL(T.MOV_DT_PRORROGADO,T.MOV_DT_VENCTO),'YYYY-MM-DD') AS VENCTO,
-                 TRUNC(B.MOV_DT_DATADOCTO) - TRUNC(NVL(T.MOV_DT_PRORROGADO,T.MOV_DT_VENCTO)) AS ATRASO,
-                 SUBSTR(NVL(B.MOV_ST_COMPLHIST,''),1,50) AS HIST
+                 TRUNC(B.MOV_DT_DATADOCTO) - MEGA.CCS_F_GFIN_DIA_UTIL(NVL(T.MOV_DT_PRORROGADO,T.MOV_DT_VENCTO)) AS ATRASO,
+                 SUBSTR(NVL(B.MOV_ST_COMPLHIST,''),1,50) AS HIST,
+                 -- [11/12/2026] forma de pagamento e conta que pagou: mov. da conta ligado a baixa por BXFINCPA (ver Gestor_Financeiro_Analitico.md)
+                 (SELECT MAX(SUBSTR(D.TPD_ST_DESCRICAO,1,40)) FROM MEGA.FIN_REFERENCIAFIN R2, MEGA.FIN_MOVIMENTO M, MEGA.FIN_TIPO_DOCUMENTO D
+                   WHERE R2.ORG_IN_CODIGO = B.ORG_IN_CODIGO AND R2.MOV_SEQ_IN_CODIGO = B.MOV_SEQ_IN_CODIGO AND R2.MOV_IN_NUMLANCTO = B.MOV_IN_NUMLANCTO
+                     AND R2.REF_ST_TIPO = 'BXFINCPA' AND M.MOV_SEQ_IN_CODIGO = R2.REF_MOV_SEQ_IN_CODIGO AND M.MOV_IN_NUMLANCTO = R2.REF_MOV_IN_NUMLANCTO
+                     AND D.TPD_ST_CODIGO (+) = M.TPD_ST_CODIGO) AS FORMA,
+                 (SELECT MAX(SUBSTR(NVL(A.AGN_ST_FANTASIA, A.AGN_ST_NOME),1,40)) FROM MEGA.FIN_REFERENCIAFIN R2, MEGA.FIN_MOVIMENTO M, MEGA.GLO_AGENTES A
+                   WHERE R2.ORG_IN_CODIGO = B.ORG_IN_CODIGO AND R2.MOV_SEQ_IN_CODIGO = B.MOV_SEQ_IN_CODIGO AND R2.MOV_IN_NUMLANCTO = B.MOV_IN_NUMLANCTO
+                     AND R2.REF_ST_TIPO = 'BXFINCPA' AND M.MOV_SEQ_IN_CODIGO = R2.REF_MOV_SEQ_IN_CODIGO AND M.MOV_IN_NUMLANCTO = R2.REF_MOV_IN_NUMLANCTO
+                     AND A.AGN_IN_CODIGO (+) = M.AGN_IN_CODIGO) AS CONTA
             FROM MEGA.FIN_REFERENCIAFIN R, MEGA.FIN_MOVIMENTO B, MEGA.FIN_MOVIMENTO T
            WHERE R.REF_ST_TIPO = 'BXCPA' AND B.MOV_IN_NUMLANCTO = R.MOV_IN_NUMLANCTO AND T.MOV_IN_NUMLANCTO = R.REF_MOV_IN_NUMLANCTO
              AND T.AGN_IN_CODIGO = ${agn} AND B.MOV_DT_DATADOCTO >= ADD_MONTHS(TRUNC(SYSDATE), -12)
@@ -369,13 +388,15 @@ export default async function pagamentosRoutes(app) {
         pct_prazo: Math.round(num(s.PCT_PRAZO_12M) * 1000) / 10,
         share: Math.round(num(s.SHARE_12M) * 10000) / 100,
         por_mes: pagMesR.map(r => ({ mes: r.MES, qt: num(r.QT), vl: num(r.VL) })),
-        ultimos: pagR.map(r => ({ data: r.DT, valor: num(r.VALOR), documento: r.DOC, parcela: r.PARC, vencto: r.VENCTO, atraso: num(r.ATRASO), hist: r.HIST || '' }))
+        ultimos: pagR.map(r => ({ data: r.DT, valor: num(r.VALOR), documento: r.DOC, parcela: r.PARC, vencto: r.VENCTO, atraso: num(r.ATRASO), hist: r.HIST || '', forma: r.FORMA || '', conta: r.CONTA || '' }))
       },
       carteira: {
         saldo_total: num(c.SALDO_TOTAL), saldo_vencido: num(c.SALDO_VENCIDO), saldo_avencer: num(c.SALDO_AVENCER),
         qt_tit: num(c.QT_TIT), qt_vencidos: num(c.QT_VENC), maior_atraso: num(c.MAIOR_ATRASO), av30: num(c.AV30),
         aging: { d1_30: num(c.D1_30), d31_60: num(c.D31_60), d61_90: num(c.D61_90), d91_180: num(c.D91_180), d180p: num(c.D180P) },
-        saldo_nr: num(c.SALDO_NR), qt_nr: num(c.QT_NR)
+        saldo_nr: num(c.SALDO_NR), qt_nr: num(c.QT_NR),
+        qt_avencer: num(c.QT_AV),
+        avencer: { d0_30: num(c.AV30), d31_60: num(c.AV31_60), d61_90: num(c.AV61_90), d90p: num(c.AV90P) }
       },
       creditos: { qt: num(ad.QT), vl: num(ad.VL) },
       // [04/12/2026] fase 2
@@ -472,8 +493,8 @@ export default async function pagamentosRoutes(app) {
   // tipo = fatia; chave = complemento (filial, semana, classe, mes). Dominio fechado: nada do request entra no SQL sem validacao.
   app.get('/pagamentos/analitico', guard, async (req) => {
     const tipo = String(req.query?.tipo || ''); const chave = String(req.query?.chave || '');
-    const DV = `TRUNC(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO))`;
-    const REAL = `C.SALDO_EM_ABERTO > 0 AND NVL(C.MOV_BO_TITRECONHECIDO,'N') = 'S' AND C.AGN_IN_CODIGO NOT IN ${GRUPO}`;
+    const DV = `MEGA.CCS_F_GFIN_DIA_UTIL(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO))`;
+    const REAL = `C.SALDO_EM_ABERTO > 0 AND NVL(C.TPD_ST_CODIGO,'#') <> 'PREVPDC' AND NVL(C.MOV_BO_TITRECONHECIDO,'N') = 'S' AND C.AGN_IN_CODIGO NOT IN ${GRUPO}`;
     const fat = {
       vencido:     { t: 'Vencido real',                 w: `${REAL} AND ${DV} < TRUNC(SYSDATE)` },
       semana:      { t: 'Compromisso da semana',        w: `${REAL} AND ${DV} < TRUNC(SYSDATE) + 7` },
@@ -481,6 +502,8 @@ export default async function pagamentosRoutes(app) {
       av30:        { t: 'A vencer em 30 dias',          w: `${REAL} AND ${DV} >= TRUNC(SYSDATE) AND ${DV} < TRUNC(SYSDATE) + 30` },
       av60:        { t: 'A vencer de 31 a 60 dias',     w: `${REAL} AND ${DV} >= TRUNC(SYSDATE) + 30 AND ${DV} < TRUNC(SYSDATE) + 60` },
       av90:        { t: 'A vencer de 61 a 90 dias',     w: `${REAL} AND ${DV} >= TRUNC(SYSDATE) + 60 AND ${DV} < TRUNC(SYSDATE) + 90` },
+      av90p:       { t: 'A vencer depois de 90 dias',   w: `${REAL} AND ${DV} >= TRUNC(SYSDATE) + 90` },
+      avencer:     { t: 'Total a vencer',               w: `${REAL} AND ${DV} >= TRUNC(SYSDATE)` },
       desembolso30:{ t: 'Desembolso dos próximos 30 dias (vencido + a vencer)', w: `${REAL} AND ${DV} < TRUNC(SYSDATE) + 30` },
       desembolso7: { t: 'Desembolso dos próximos 7 dias (vencido + a vencer)',  w: `${REAL} AND ${DV} < TRUNC(SYSDATE) + 7` },
       d1_30:       { t: 'Vencido de 1 a 30 dias',       w: `${REAL} AND ${DV} < TRUNC(SYSDATE) AND TRUNC(SYSDATE) - ${DV} <= 30` },
@@ -490,16 +513,16 @@ export default async function pagamentosRoutes(app) {
       d180p:       { t: 'Vencido há mais de 180 dias',  w: `${REAL} AND TRUNC(SYSDATE) - ${DV} > 180` },
       d90p:        { t: 'Vencido há mais de 90 dias',   w: `${REAL} AND TRUNC(SYSDATE) - ${DV} > 90` },
       prorrogados: { t: 'Títulos prorrogados em aberto', w: `${REAL} AND C.MOV_DT_PRORROGADO IS NOT NULL AND TRUNC(C.MOV_DT_PRORROGADO) <> TRUNC(C.MOV_DT_VENCTO)` },
-      nr:          { t: 'Títulos não reconhecidos (terceiros)', w: `C.SALDO_EM_ABERTO > 0 AND NVL(C.MOV_BO_TITRECONHECIDO,'N') = 'N' AND C.AGN_IN_CODIGO NOT IN ${GRUPO}` },
-      grupo:       { t: 'Títulos de empresas do grupo',  w: `C.SALDO_EM_ABERTO > 0 AND C.AGN_IN_CODIGO IN ${GRUPO}` },
+      nr:          { t: 'Títulos não reconhecidos (terceiros)', w: `C.SALDO_EM_ABERTO > 0 AND NVL(C.TPD_ST_CODIGO,'#') <> 'PREVPDC' AND NVL(C.MOV_BO_TITRECONHECIDO,'N') = 'N' AND C.AGN_IN_CODIGO NOT IN ${GRUPO}` },
+      grupo:       { t: 'Títulos de empresas do grupo',  w: `C.SALDO_EM_ABERTO > 0 AND NVL(C.TPD_ST_CODIGO,'#') <> 'PREVPDC' AND C.AGN_IN_CODIGO IN ${GRUPO}` },
       real:        { t: 'Contas a pagar real em aberto', w: REAL },
-      fornecedor:  { t: 'Títulos em aberto do fornecedor', w: `C.SALDO_EM_ABERTO > 0 AND C.AGN_IN_CODIGO = ${qsafeN(chave) ?? -1}` }
+      fornecedor:  { t: 'Títulos em aberto do fornecedor', w: `C.SALDO_EM_ABERTO > 0 AND NVL(C.TPD_ST_CODIGO,'#') <> 'PREVPDC' AND C.AGN_IN_CODIGO = ${qsafeN(chave) ?? -1}` }
     };
     let where = null, titulo = '';
     if (fat[tipo]) { where = fat[tipo].w; titulo = fat[tipo].t; }
     else if (tipo === 'filial') { const f = qsafeN(chave); if (f == null) throw Object.assign(new Error('filial invalida'), { statusCode: 400 }); where = `${REAL} AND C.FIL_IN_CODIGO = ${f}`; titulo = `Contas a pagar real da filial ${f}`; }
     else if (tipo === 'filial_vencido') { const f = qsafeN(chave); if (f == null) throw Object.assign(new Error('filial invalida'), { statusCode: 400 }); where = `${REAL} AND C.FIL_IN_CODIGO = ${f} AND ${DV} < TRUNC(SYSDATE)`; titulo = `Vencido real da filial ${f}`; }
-    else if (tipo === 'filial_nr') { const f = qsafeN(chave); if (f == null) throw Object.assign(new Error('filial invalida'), { statusCode: 400 }); where = `C.SALDO_EM_ABERTO > 0 AND NVL(C.MOV_BO_TITRECONHECIDO,'N') = 'N' AND C.AGN_IN_CODIGO NOT IN ${GRUPO} AND C.FIL_IN_CODIGO = ${f}`; titulo = `Não reconhecidos da filial ${f}`; }
+    else if (tipo === 'filial_nr') { const f = qsafeN(chave); if (f == null) throw Object.assign(new Error('filial invalida'), { statusCode: 400 }); where = `C.SALDO_EM_ABERTO > 0 AND NVL(C.TPD_ST_CODIGO,'#') <> 'PREVPDC' AND NVL(C.MOV_BO_TITRECONHECIDO,'N') = 'N' AND C.AGN_IN_CODIGO NOT IN ${GRUPO} AND C.FIL_IN_CODIGO = ${f}`; titulo = `Não reconhecidos da filial ${f}`; }
     else if (tipo === 'semana_n') { const n = qsafeN(chave); if (n == null || n < 1 || n > 8) throw Object.assign(new Error('semana invalida'), { statusCode: 400 }); where = `${REAL} AND ${DV} >= TRUNC(SYSDATE) + ${(n - 1) * 7} AND ${DV} < TRUNC(SYSDATE) + ${n * 7}`; titulo = `Desembolso previsto na semana ${n}`; }
     else if (tipo === 'mes') {
       if (!/^\d{4}-\d{2}$/.test(chave)) throw Object.assign(new Error('mes invalido'), { statusCode: 400 });
@@ -508,7 +531,7 @@ export default async function pagamentosRoutes(app) {
           SELECT TO_CHAR(B.MOV_DT_DATADOCTO,'YYYY-MM-DD') AS DT, B.MOV_RE_VALOR AS VALOR, T.AGN_IN_CODIGO AS AGN, ${NOME} AS FORN,
                  T.MOV_ST_DOCUMENTO AS DOC, T.MOV_ST_PARCELA AS PARC, T.FIL_IN_CODIGO AS FIL,
                  TO_CHAR(NVL(T.MOV_DT_PRORROGADO,T.MOV_DT_VENCTO),'YYYY-MM-DD') AS VENCTO,
-                 TRUNC(B.MOV_DT_DATADOCTO) - TRUNC(NVL(T.MOV_DT_PRORROGADO,T.MOV_DT_VENCTO)) AS ATRASO, SUBSTR(NVL(B.MOV_ST_COMPLHIST,''),1,50) AS HIST
+                 TRUNC(B.MOV_DT_DATADOCTO) - MEGA.CCS_F_GFIN_DIA_UTIL(NVL(T.MOV_DT_PRORROGADO,T.MOV_DT_VENCTO)) AS ATRASO, SUBSTR(NVL(B.MOV_ST_COMPLHIST,''),1,50) AS HIST
             FROM MEGA.FIN_REFERENCIAFIN R, MEGA.FIN_MOVIMENTO B, MEGA.FIN_MOVIMENTO T, MEGA.GLO_AGENTES G
            WHERE R.REF_ST_TIPO = 'BXCPA' AND B.MOV_IN_NUMLANCTO = R.MOV_IN_NUMLANCTO AND T.MOV_IN_NUMLANCTO = R.REF_MOV_IN_NUMLANCTO
              AND G.AGN_IN_CODIGO (+) = T.AGN_IN_CODIGO

@@ -8,9 +8,11 @@ import { api } from '../../api/client';
 import { ClasseBadge } from '../credito/CarteiraCredito.jsx';
 import { ScoreBarPag } from './CarteiraFornecedores.jsx';
 import ModalAnalitico, { ResumoExecutivo } from './ModalAnalitico.jsx';
+import ModalAlternativos from './ModalAlternativos.jsx';
 
 const fmt  = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN = v => Number(v || 0).toLocaleString('pt-BR');
+const fmtP = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: 4 });
 const dBR  = s => s ? s.split('-').reverse().join('/') : '—';
 const MES = m => { const [a, b] = m.split('-'); return ['jan','fev','mar','abr','mai','jun','jul','ago','set','out','nov','dez'][Number(b) - 1] + '/' + a.slice(2); };
 
@@ -29,6 +31,7 @@ export default function FichaFornecedor() {
   const [f, setF] = useState(null);
   const [erro, setErro] = useState('');
   const [modal, setModal] = useState(false);
+  const [altItem, setAltItem] = useState(null); // [11/12/2026] item cujo modal de fornecedores esta aberto
   useEffect(() => { setF(null); setErro(''); api.pagFornecedor(agn).then(setF).catch(e => setErro(e.message || 'Erro ao carregar a ficha')); }, [agn]);
 
   if (erro) return <div className="p-6"><div className="bg-red-900/40 text-red-200 text-sm rounded p-3">{erro}</div></div>;
@@ -145,12 +148,14 @@ export default function FichaFornecedor() {
         <div className="card overflow-hidden">
           <div className="bg-ink-900 px-4 py-3 border-b border-ink-700 text-sm font-semibold">Principais itens comprados (12 meses) <span className="text-xs text-gray-400 font-normal ml-2">alternativos = outros fornecedores dos mesmos itens em 24 meses</span></div>
           <table className="w-full text-sm"><thead className="bg-ink-900/70 text-gray-400 uppercase text-xs"><tr>
-            <th className="text-left p-2 pl-4">Item</th><th className="text-right p-2">Qtd</th><th className="text-right p-2">Pedidos</th><th className="text-right p-2">Valor</th><th className="text-center p-2 pr-4">Alternativos</th></tr></thead>
+            <th className="text-left p-2 pl-4">Item</th><th className="text-right p-2">Qtd</th><th className="text-right p-2">Pedidos</th><th className="text-right p-2" title="média do valor unitário dos pedidos, ponderada pela quantidade (sem IPI/ICMS-ST)">Preço médio</th><th className="text-right p-2" title="valor unitário do pedido mais recente">Último preço</th><th className="text-right p-2">Valor</th><th className="text-center p-2 pr-4">Alternativos</th></tr></thead>
             <tbody>{f.compras.itens.map(i => (
               <tr key={i.produto} className="border-t border-ink-700"><td className="p-2 pl-4 text-gray-200">{i.descricao || `produto ${i.produto}`}<span className="text-xs text-gray-500 font-mono ml-2">{i.produto}</span></td>
-                <td className="p-2 text-right font-mono text-gray-400">{fmtN(i.qtd)}</td><td className="p-2 text-right font-mono text-gray-400">{fmtN(i.pedidos)}</td>
+                <td className="p-2 text-right font-mono text-gray-400">{fmtN(i.qtd)}{i.un && <span className="text-[10px] text-gray-500 ml-1">{i.un}</span>}</td><td className="p-2 text-right font-mono text-gray-400">{fmtN(i.pedidos)}</td>
+                <td className="p-2 text-right font-mono text-gray-300">{fmtP(i.preco_medio)}</td>
+                <td className="p-2 text-right font-mono text-gray-200">{fmtP(i.ult_preco)}<div className={`text-[10px] ${i.ult_preco > i.preco_medio ? 'text-rose-400' : i.ult_preco < i.preco_medio ? 'text-emerald-400' : 'text-gray-500'}`}>{dBR(i.ult_data)}{i.preco_medio > 0 && i.ult_preco !== i.preco_medio ? ` · ${i.ult_preco > i.preco_medio ? '+' : ''}${(Math.round((i.ult_preco / i.preco_medio - 1) * 1000) / 10).toLocaleString('pt-BR')}% vs média` : ''}</div></td>
                 <td className="p-2 text-right font-mono text-gray-200">{fmt(i.vl)}</td>
-                <td className="p-2 pr-4 text-center font-mono"><span className={i.alternativos === 0 ? 'text-rose-400 font-bold' : i.alternativos < 3 ? 'text-amber-400' : 'text-emerald-400'}>{i.alternativos === 0 ? 'exclusivo' : i.alternativos}</span></td></tr>))}</tbody></table>
+                <td className="p-2 pr-4 text-center font-mono"><button type="button" className={`hover:underline ${i.alternativos === 0 ? 'text-rose-400 font-bold' : i.alternativos < 3 ? 'text-amber-400' : 'text-emerald-400'}`} title="ver os fornecedores deste item e o último pedido de cada um" onClick={() => setAltItem(i)}>{i.alternativos === 0 ? 'exclusivo' : i.alternativos}</button></td></tr>))}</tbody></table>
         </div>
       )}
 
@@ -205,6 +210,7 @@ export default function FichaFornecedor() {
             {pg.ultimos.length === 0 && <tr><td colSpan={6} className="p-6 text-center text-gray-500">Sem pagamentos no período.</td></tr>}</tbody></table>
       </div>
       {modal && <ModalAnalitico tipo="fornecedor" chave={f.agn_id} onClose={() => setModal(false)} />}
+      {altItem && <ModalAlternativos produto={altItem.produto} descricao={altItem.descricao} agn={f.agn_id} onClose={() => setAltItem(null)} />}
     </div>
   );
 }

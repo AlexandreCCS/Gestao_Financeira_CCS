@@ -171,6 +171,8 @@ export const api = {
   pagPainel:     ()    => req('/pagamentos/painel'),
   pagCarteira:   ()    => req('/pagamentos/carteira'),
   pagFornecedor: (agn) => req(`/pagamentos/fornecedor/${agn}`),
+  // [11/12/2026 macmini] fornecedores de um item (24 m) com o ultimo pedido de cada um - modal Alternativos da Ficha
+  pagItemFornecedores: (pro, agn) => req(`/pagamentos/item/${pro}/fornecedores${agn ? `?agn=${agn}` : ''}`),
   pagParametros: ()    => req('/pagamentos/parametros'),
   pagExemplo:    ()    => req('/pagamentos/exemplo'),
   pagAnalitico:  (tipo, chave) => req(`/pagamentos/analitico?tipo=${encodeURIComponent(tipo)}${chave != null ? `&chave=${encodeURIComponent(chave)}` : ''}`),

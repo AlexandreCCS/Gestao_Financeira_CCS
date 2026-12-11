@@ -322,7 +322,12 @@ export default async function pagamentosRoutes(app) {
       megaQuery(`
         SELECT * FROM (
           SELECT I.PRO_IN_CODIGO AS PRO, SUBSTR(NVL(PR.PRO_ST_DESCRICAO, ''), 1, 60) AS DESCR, SUM(I.ITP_RE_VLTOTAL) AS VL,
-                 SUM(I.ITP_RE_QUANTIDADE) AS QTD, COUNT(DISTINCT P.PDC_IN_CODIGO) AS PED, NVL(MAX(ALT.N_FORN), 1) - 1 AS ALTERNATIVOS
+                 SUM(I.ITP_RE_QUANTIDADE) AS QTD, COUNT(DISTINCT P.PDC_IN_CODIGO) AS PED, NVL(MAX(ALT.N_FORN), 1) - 1 AS ALTERNATIVOS,
+                 -- [11/12/2026 macmini] preco unitario do pedido (sem IPI/ICMS-ST): medio ponderado pela qtd e o do pedido mais recente
+                 MAX(I.UNI_ST_UNIDADE) AS UN,
+                 ROUND(SUM(I.ITP_RE_VLUNITARIO * I.ITP_RE_QUANTIDADE) / NULLIF(SUM(I.ITP_RE_QUANTIDADE), 0), 4) AS PRECO_MEDIO,
+                 ROUND(MAX(I.ITP_RE_VLUNITARIO) KEEP (DENSE_RANK LAST ORDER BY P.PDC_DT_EMISSAO, P.PDC_IN_CODIGO, I.ITP_IN_SEQUENCIA), 4) AS ULT_PRECO,
+                 TO_CHAR(MAX(P.PDC_DT_EMISSAO),'YYYY-MM-DD') AS ULT_DT
             FROM MEGA.EST_PEDCOMPRAS P, MEGA.EST_ITENSPEDCOMPRA I, MEGA.EST_PRODUTOS PR,
                  (SELECT I2.PRO_IN_CODIGO, COUNT(DISTINCT P2.AGN_IN_CODIGO) AS N_FORN
                     FROM MEGA.EST_PEDCOMPRAS P2, MEGA.EST_ITENSPEDCOMPRA I2
@@ -383,7 +388,8 @@ export default async function pagamentosRoutes(app) {
         vl_12m: num(s.VL_COMPRAS_12M), qt_ped_12m: num(s.QT_PED_12M), qt_itens_12m: num(s.QT_ITENS_12M), qt_itens_excl: num(s.QT_ITENS_EXCL),
         media_alt: s.MEDIA_ALT != null ? Math.round(num(s.MEDIA_ALT) * 10) / 10 : null, share: Math.round(num(s.SHARE_COMPRAS) * 10000) / 100,
         pedidos: pedR.map(r => ({ pedido: num(r.PED), fil_id: num(r.FIL), data: r.DT, situacao: r.SIT, vl: num(r.VL), itens: num(r.ITENS) })),
-        itens: itensR.map(r => ({ produto: num(r.PRO), descricao: r.DESCR || '', vl: num(r.VL), qtd: num(r.QTD), pedidos: num(r.PED), alternativos: num(r.ALTERNATIVOS) }))
+        itens: itensR.map(r => ({ produto: num(r.PRO), descricao: r.DESCR || '', vl: num(r.VL), qtd: num(r.QTD), pedidos: num(r.PED), alternativos: num(r.ALTERNATIVOS),
+                                un: r.UN || '', preco_medio: num(r.PRECO_MEDIO), ult_preco: num(r.ULT_PRECO), ult_data: r.ULT_DT || null }))
       },
       condicoes: {
         juros_12m: num(s.VL_JUROS_12M), desc_12m: num(s.VL_DESC_12M), prazo_neg: s.PRAZO_NEG_MEDIO != null ? Math.round(num(s.PRAZO_NEG_MEDIO)) : null,
@@ -396,6 +402,70 @@ export default async function pagamentosRoutes(app) {
         valor: num(r.VALOR), saldo: num(r.SALDO), dias_atraso: num(r.DIAS), reconhecido: r.REC === 'S', hist: r.HIST || ''
       }))
     };
+  });
+
+  // [11/12/2026 macmini] Fornecedores de um item (24 m) com o ULTIMO pedido de cada um - modal "Alternativos" da Ficha.
+  // Mesma regra do numero de alternativos da Ficha: pedidos dos ultimos 24 meses, sem cancelados (PC) nem reprovados (PR).
+  // ?agn= marca o fornecedor da Ficha (atual) para a comparacao de preco.
+  app.get('/pagamentos/item/:pro/fornecedores', guard, async (req) => {
+    const pro = qsafeN(req.params.pro), agn = qsafeN(req.query.agn);
+    if (!pro) { const e = new Error('produto invalido'); e.statusCode = 400; throw e; }
+    const [prodR, fornR] = await Promise.all([
+      megaQuery(`SELECT MAX(PRO_ST_DESCRICAO) AS DESCR FROM MEGA.EST_PRODUTOS WHERE PRO_IN_CODIGO = ${pro}`),
+      megaQuery(`
+        WITH L AS (
+          SELECT P.AGN_IN_CODIGO AGN, P.ORG_IN_CODIGO ORG, P.PDC_IN_CODIGO PDC, P.FIL_IN_CODIGO FIL, P.PDC_DT_EMISSAO DT, P.PDC_ST_SITUACAO SIT,
+                 P.COND_ST_CODIGO COND, P.COND_TAB_IN_CODIGO COND_TAB, P.PDC_ST_CONTATO CONTATO, P.TRAN_IN_CODIGO TRAN,
+                 P.PDC_RE_VLMERCADORIA P_MERC, P.PDC_RE_TOTALDESCONTOS P_DESC, P.PDC_RE_TOTALFRETE P_FRETE, P.PDC_RE_TOTALPEDIDO P_TOTAL,
+                 P.PDC_DT_VALIDADEINICIO VAL_INI, P.PDC_DT_VALIDADEFIM VAL_FIM,
+                 I.ITP_RE_QUANTIDADE QTD, I.UNI_ST_UNIDADE UN, I.ITP_RE_VLUNITARIO VLUNIT, I.ITP_RE_VLDESC VLDESC,
+                 I.ITP_RE_PERCIPI PIPI, I.ITP_RE_VLIPI VLIPI, I.ITP_RE_PERCICM PICM, I.ITP_RE_VLICMS VLICM, I.ITP_RE_VLICMRETIDO VLST,
+                 I.ITP_RE_VLFRETE VLFRETE, I.ITP_RE_VLTOTAL VLTOT, I.ITP_ST_MARCA MARCA, I.ITP_ST_REFERENCIA REF,
+                 ROW_NUMBER() OVER (PARTITION BY P.AGN_IN_CODIGO ORDER BY P.PDC_DT_EMISSAO DESC, P.PDC_IN_CODIGO DESC, I.ITP_IN_SEQUENCIA DESC) RN,
+                 COUNT(DISTINCT P.PDC_IN_CODIGO) OVER (PARTITION BY P.AGN_IN_CODIGO) N_PED,
+                 SUM(I.ITP_RE_QUANTIDADE) OVER (PARTITION BY P.AGN_IN_CODIGO) S_QTD,
+                 SUM(I.ITP_RE_VLTOTAL) OVER (PARTITION BY P.AGN_IN_CODIGO) S_VL,
+                 SUM(I.ITP_RE_VLUNITARIO * I.ITP_RE_QUANTIDADE) OVER (PARTITION BY P.AGN_IN_CODIGO) S_VU,
+                 MIN(I.ITP_RE_VLUNITARIO) OVER (PARTITION BY P.AGN_IN_CODIGO) MIN_VU, MAX(I.ITP_RE_VLUNITARIO) OVER (PARTITION BY P.AGN_IN_CODIGO) MAX_VU,
+                 MIN(P.PDC_DT_EMISSAO) OVER (PARTITION BY P.AGN_IN_CODIGO) PRIM_DT
+            FROM MEGA.EST_PEDCOMPRAS P, MEGA.EST_ITENSPEDCOMPRA I
+           WHERE I.PDC_IN_CODIGO = P.PDC_IN_CODIGO AND I.ORG_IN_CODIGO = P.ORG_IN_CODIGO AND I.PRO_IN_CODIGO = ${pro}
+             AND P.PDC_DT_EMISSAO >= ADD_MONTHS(TRUNC(SYSDATE), -24) AND P.PDC_ST_SITUACAO NOT IN ('PC','PR'))
+        SELECT L.AGN, ${NOME} AS NOME, G.AGN_ST_FANTASIA AS FANT, G.AGN_ST_CGC AS CNPJ, G.UF_ST_SIGLA AS UF, G.AGN_ST_MUNICIPIO AS MUN,
+               G.AGN_ST_EMAIL AS EMAIL, G.AGN_CH_STATUSCGC AS STCGC,
+               L.N_PED, ROUND(L.S_QTD, 4) AS S_QTD, ROUND(L.S_VL, 2) AS S_VL, ROUND(L.S_VU / NULLIF(L.S_QTD, 0), 4) AS PRECO_MEDIO,
+               ROUND(L.MIN_VU, 4) AS MIN_VU, ROUND(L.MAX_VU, 4) AS MAX_VU, TO_CHAR(L.PRIM_DT,'YYYY-MM-DD') AS PRIM_DT,
+               L.ORG, L.PDC, L.FIL, TO_CHAR(L.DT,'YYYY-MM-DD') AS DT, L.SIT, L.COND, C.COND_ST_NOME AS COND_NOME, C.COND_IN_PARCELAS AS COND_PARC,
+               L.CONTATO, NVL(T.AGN_ST_FANTASIA, T.AGN_ST_NOME) AS TRANSP,
+               TO_CHAR(L.VAL_INI,'YYYY-MM-DD') AS VAL_INI, TO_CHAR(L.VAL_FIM,'YYYY-MM-DD') AS VAL_FIM,
+               ROUND(L.P_MERC, 2) AS P_MERC, ROUND(L.P_DESC, 2) AS P_DESC, ROUND(L.P_FRETE, 2) AS P_FRETE, ROUND(L.P_TOTAL, 2) AS P_TOTAL,
+               (SELECT COUNT(*) FROM MEGA.EST_ITENSPEDCOMPRA X WHERE X.PDC_IN_CODIGO = L.PDC AND X.ORG_IN_CODIGO = L.ORG) AS P_ITENS,
+               ROUND(L.QTD, 4) AS QTD, L.UN, ROUND(L.VLUNIT, 4) AS VLUNIT, ROUND(L.VLDESC, 2) AS VLDESC,
+               L.PIPI, ROUND(L.VLIPI, 2) AS VLIPI, L.PICM, ROUND(L.VLICM, 2) AS VLICM, ROUND(L.VLST, 2) AS VLST,
+               ROUND(L.VLFRETE, 2) AS VLFRETE, ROUND(L.VLTOT, 2) AS VLTOT, L.MARCA, L.REF
+          FROM L, MEGA.GLO_AGENTES G, MEGA.GLO_CONDPAGTO C, MEGA.GLO_AGENTES T
+         WHERE L.RN = 1 AND G.AGN_IN_CODIGO (+) = L.AGN
+           AND C.COND_ST_CODIGO (+) = L.COND AND C.COND_TAB_IN_CODIGO (+) = L.COND_TAB
+           AND T.AGN_IN_CODIGO (+) = L.TRAN
+         ORDER BY L.S_VL DESC`)
+    ]);
+    const forn = fornR.map(r => ({
+      agn_id: num(r.AGN), nome: r.NOME || `Fornecedor ${r.AGN}`, fantasia: r.FANT || '', cnpj: r.CNPJ || '', uf: r.UF || '', municipio: r.MUN || '',
+      email: r.EMAIL || '', cnpj_ok: r.STCGC === 'C', atual: agn != null && num(r.AGN) === agn,
+      pedidos: num(r.N_PED), qtd: num(r.S_QTD), valor: num(r.S_VL), preco_medio: num(r.PRECO_MEDIO), preco_min: num(r.MIN_VU), preco_max: num(r.MAX_VU),
+      primeira_compra: r.PRIM_DT || null,
+      ultimo: {
+        org: num(r.ORG), pedido: num(r.PDC), fil_id: num(r.FIL), data: r.DT, situacao: r.SIT || '',
+        cond: r.COND || '', cond_nome: r.COND_NOME || '', cond_parcelas: r.COND_PARC != null ? num(r.COND_PARC) : null,
+        contato: r.CONTATO || '', transportadora: r.TRANSP || '', validade_ini: r.VAL_INI || null, validade_fim: r.VAL_FIM || null,
+        pedido_mercadoria: num(r.P_MERC), pedido_descontos: num(r.P_DESC), pedido_frete: num(r.P_FRETE), pedido_total: num(r.P_TOTAL), pedido_itens: num(r.P_ITENS),
+        qtd: num(r.QTD), un: r.UN || '', preco: num(r.VLUNIT), desconto: num(r.VLDESC), perc_ipi: num(r.PIPI), ipi: num(r.VLIPI),
+        perc_icms: num(r.PICM), icms: num(r.VLICM), icms_st: num(r.VLST), frete: num(r.VLFRETE), total_item: num(r.VLTOT),
+        marca: r.MARCA || '', referencia: r.REF || ''
+      }
+    }));
+    const atual = forn.find(f => f.atual);
+    return { produto: pro, descricao: prodR[0]?.DESCR || `produto ${pro}`, agn_atual: agn, preco_atual: atual ? atual.ultimo.preco : null, fornecedores: forn };
   });
 
   // [04/12/2026] Modal analitico: os titulos (ou fornecedores/pagamentos) por tras de cada numero do painel.

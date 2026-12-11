@@ -213,7 +213,8 @@ export default function Cheques() {
   const [novo, setNovo] = useState(false); const [aberto, setAberto] = useState(null);
   const ordRef = useRef(null);   // [11/12/2026] ordenacao da grade tambem no banco: com mais de 500 cheques, os 500 trazidos ja sao os da ordem clicada
   const carregar = () => { setDados(null); setErro(''); api.chqLista({ ...f, limite: 500, ordem: ordRef.current?.k, dir: ordRef.current?.dir }).then(setDados).catch(e => { setDados({ itens: [], total: 0 }); setErro(e.detalhe || e.message || 'Falha ao carregar.'); }); };
-  useEffect(() => { api.chqFiltros().then(r => { setFiltros(r); if (r.filiais?.length && !f.fil) setF(x => ({ ...x, fil: String(r.filiais[0].fil) })); }).catch(e => setErro(e.detalhe || e.message)); }, []);
+  useEffect(() => { api.chqFiltros().then(r => setFiltros(r))   // [11/12/2026] Quality: filial padrao = (todas); antes abria na 1a (700)
+    .catch(e => setErro(e.detalhe || e.message)); }, []);
   useEffect(() => { if (filtros) carregar(); }, [filtros, f.fil, f.situacao, f.sit_cr, f.com_saldo, f.pre_de, f.pre_ate]);
   const itens = dados?.itens || [];
   // [07/12/2026] Quality: filtro em cada coluna da grade e, havendo cheque devolvido na lista, a coluna "Motivo da devolução".

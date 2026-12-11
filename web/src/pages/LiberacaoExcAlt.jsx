@@ -19,6 +19,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { api } from '../api/client';
+import { filtraBusca } from '../utils/busca';
 
 const fmt   = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN  = v => Number(v || 0).toLocaleString('pt-BR');
@@ -169,14 +170,8 @@ function AbaBaixados({ onContexto, tipo = 'cr' }) {
     if (sit === 'parcial') arr = arr.filter(t => !t.baixa_total);
     if (fil   !== 'todas') arr = arr.filter(t => String(t.fil_id) === fil);
     if (forma !== 'todas') arr = arr.filter(t => t.forma_receb === forma);
-    if (busca.trim()) {
-      const q = busca.toLowerCase();
-      arr = arr.filter(t =>
-        String(t.agn_id).includes(q) ||
-        (t.cliente   || '').toLowerCase().includes(q) ||
-        (t.documento || '').toLowerCase().includes(q) ||
-        (tipo === 'cp' && (t.forma_receb || '').toLowerCase().includes(q)));
-    }
+    // [11/12/2026] busca pelo que a tela mostra (data dd/mm/aaaa, valor 1.234,56, sem acento, varias palavras)
+    arr = filtraBusca(arr, busca, [x => x, x => `${x.documento ?? ''}${x.parcela ? '/' + x.parcela : ''}`]);
     const ex = SORTS[sort.k] || SORTS.emissao;
     arr = [...arr].sort((a, b) => {
       const va = ex(a), vb = ex(b);
@@ -520,13 +515,8 @@ function AbaHistorico({ refresh }) {
     if (filtro === 'ativas')     ls = ls.filter(l => l.status === 'A' && l.execucoes.length === 0);
     if (filtro === 'executadas') ls = ls.filter(l => l.execucoes.length > 0);
     if (filtro === 'canceladas') ls = ls.filter(l => l.status === 'C');
-    if (busca.trim()) {
-      const q = busca.toLowerCase();
-      ls = ls.filter(l =>
-        (l.cliente || '').toLowerCase().includes(q) ||
-        (l.documento || '').toLowerCase().includes(q) ||
-        (l.usu_liberou_nome || '').toLowerCase().includes(q));
-    }
+    // [11/12/2026] busca pelo que a tela mostra (data dd/mm/aaaa, valor 1.234,56, sem acento, varias palavras)
+    ls = filtraBusca(ls, busca, [x => x, x => `${x.documento ?? ''}${x.parcela ? '/' + x.parcela : ''}`]);
     return ls;
   }, [resp, filtro, busca]);
 

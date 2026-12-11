@@ -11,6 +11,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Loader2, RefreshCw, Settings, Undo2, AlertTriangle, Search, X, Link2, XCircle, Info, Filter, CalendarDays } from 'lucide-react';
 import { api, getSession } from '../../api/client';
+import { casaBusca, termosBusca } from '../../utils/busca';
 
 const GRP = 1;
 const fmt   = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -443,10 +444,11 @@ export default function ConciliacaoPix() {
   // busca livre (antes dos filtros de coluna, que ficam na grade)
   const base = useMemo(() => {
     if (!dados) return [];
-    const q = semAcento(busca.trim());
+    // [11/12/2026] todas as colunas como aparecem (data dd/mm/aaaa, valor 1.234,56), varias palavras; valor digitado continua casando pelo numero
+    const q = termosBusca(busca);
     const qn = parseBR(busca);
     return dados.lancamentos.filter(m =>
-      !q || semAcento(`${m.nome} ${m.obs} ${m.doc} ${m.contra_doc} ${m.lanc} ${m.solicitante} ${m.tipo}`).includes(q) || (Number.isFinite(qn) && Math.abs(m.valor - qn) < 0.005));
+      casaBusca(m, q) || (Number.isFinite(qn) && Math.abs(m.valor - qn) < 0.005));
   }, [dados, busca]);
 
   const marcados = useMemo(() => (dados ? dados.lancamentos.filter(m => marc.has(m.key)) : []), [dados, marc]);

@@ -8,6 +8,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Truck, CheckCircle2, AlertTriangle, X, RefreshCw, Search, Info } from 'lucide-react';
 import { api } from '../../api/client';
+import { casaBusca } from '../../utils/busca';
 
 const fmt = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtBr = s => (s ? s.slice(0, 10).split('-').reverse().join('/') : '—');
@@ -30,9 +31,8 @@ export default function AprovacaoFrete() {
   useEffect(carrega, [dias]);
 
   const filtra = c => {
-    const q = busca.trim().toUpperCase();
-    if (!q) return true;
-    return `${c.rom} ${c.descricao} ${c.transp} ${c.transp_nome} ${c.motorista} ${c.placa}`.toUpperCase().includes(q);
+    // [11/12/2026] todas as colunas como aparecem (data dd/mm/aaaa, valor 1.234,56), sem acento, varias palavras
+    return casaBusca(c, busca);
   };
   const pendentes = useMemo(() => (dados?.cargas || []).filter(c => c.status === 'ADTO').filter(filtra), [dados, busca]);
   const feitos = useMemo(() => (dados?.cargas || []).filter(c => c.status !== 'ADTO').filter(filtra), [dados, busca]);

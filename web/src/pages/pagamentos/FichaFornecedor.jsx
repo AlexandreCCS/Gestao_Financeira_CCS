@@ -9,6 +9,8 @@ import { ClasseBadge } from '../credito/CarteiraCredito.jsx';
 import { ScoreBarPag } from './CarteiraFornecedores.jsx';
 import ModalAnalitico, { ResumoExecutivo } from './ModalAnalitico.jsx';
 import ModalAlternativos from './ModalAlternativos.jsx';
+import ModalTitulo from './ModalTitulo.jsx';
+import { useOrdena } from './ordena.jsx';
 
 const fmt  = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN = v => Number(v || 0).toLocaleString('pt-BR');
@@ -32,6 +34,12 @@ export default function FichaFornecedor() {
   const [erro, setErro] = useState('');
   const [modal, setModal] = useState(false);
   const [altItem, setAltItem] = useState(null); // [11/12/2026] item cujo modal de fornecedores esta aberto
+  // [11/12/2026 macmini] abrir o titulo (em aberto ou pago) e ordenar todas as tabelas pelo cabecalho
+  const [titAberto, setTitAberto] = useState(null);
+  const oItens = useOrdena(f?.compras?.itens, { variacao: i => (i.preco_medio ? i.ult_preco / i.preco_medio : null) });
+  const oPed = useOrdena(f?.compras?.pedidos);
+  const oTit = useOrdena(f?.titulos, { situacao: t => (t.reconhecido ? 1 : 0) });
+  const oPag = useOrdena(f?.pagamentos?.ultimos, { documento: u => `${u.documento}-${u.parcela}` });
   useEffect(() => { setF(null); setErro(''); api.pagFornecedor(agn).then(setF).catch(e => setErro(e.message || 'Erro ao carregar a ficha')); }, [agn]);
 
   if (erro) return <div className="p-6"><div className="bg-red-900/40 text-red-200 text-sm rounded p-3">{erro}</div></div>;
@@ -161,8 +169,8 @@ export default function FichaFornecedor() {
         <div className="card overflow-hidden">
           <div className="bg-ink-900 px-4 py-3 border-b border-ink-700 text-sm font-semibold">Principais itens comprados (12 meses) <span className="text-xs text-gray-400 font-normal ml-2">alternativos = outros fornecedores dos mesmos itens em 24 meses</span></div>
           <table className="w-full text-sm"><thead className="bg-ink-900/70 text-gray-400 uppercase text-xs"><tr>
-            <th className="text-left p-2 pl-4">Item</th><th className="text-right p-2">Qtd</th><th className="text-right p-2">Pedidos</th><th className="text-right p-2" title="média do valor unitário dos pedidos, ponderada pela quantidade (sem IPI/ICMS-ST)">Preço médio</th><th className="text-right p-2" title="valor unitário do pedido mais recente">Último preço</th><th className="text-right p-2">Valor</th><th className="text-center p-2 pr-4">Alternativos</th></tr></thead>
-            <tbody>{f.compras.itens.map(i => (
+            {oItens.th('Item', 'descricao', 'text-left p-2 pl-4')}{oItens.th('Qtd', 'qtd', 'text-right p-2')}{oItens.th('Pedidos', 'pedidos', 'text-right p-2')}{oItens.th('Preço médio', 'preco_medio', 'text-right p-2', 'média do valor unitário dos pedidos, ponderada pela quantidade (sem IPI/ICMS-ST)')}{oItens.th('Último preço', 'ult_preco', 'text-right p-2', 'valor unitário do pedido mais recente')}{oItens.th('Valor', 'vl', 'text-right p-2')}{oItens.th('Alternativos', 'alternativos', 'text-center p-2 pr-4')}</tr></thead>
+            <tbody>{oItens.ordenadas.map(i => (
               <tr key={i.produto} className="border-t border-ink-700"><td className="p-2 pl-4 text-gray-200">{i.descricao || `produto ${i.produto}`}<span className="text-xs text-gray-500 font-mono ml-2">{i.produto}</span></td>
                 <td className="p-2 text-right font-mono text-gray-400">{fmtN(i.qtd)}{i.un && <span className="text-[10px] text-gray-500 ml-1">{i.un}</span>}</td><td className="p-2 text-right font-mono text-gray-400">{fmtN(i.pedidos)}</td>
                 <td className="p-2 text-right font-mono text-gray-300">{fmtP(i.preco_medio)}</td>
@@ -176,8 +184,8 @@ export default function FichaFornecedor() {
         <div className="card overflow-hidden">
           <div className="bg-ink-900 px-4 py-3 border-b border-ink-700 text-sm font-semibold">Últimos pedidos de compra (12 meses)</div>
           <table className="w-full text-sm"><thead className="bg-ink-900/70 text-gray-400 uppercase text-xs"><tr>
-            <th className="text-left p-2 pl-4">Pedido</th><th className="text-center p-2">Filial</th><th className="text-center p-2">Emissão</th><th className="text-left p-2">Situação</th><th className="text-right p-2">Itens</th><th className="text-right p-2 pr-4">Valor</th></tr></thead>
-            <tbody>{f.compras.pedidos.map(pd => (
+            {oPed.th('Pedido', 'pedido', 'text-left p-2 pl-4')}{oPed.th('Filial', 'fil_id', 'text-center p-2')}{oPed.th('Emissão', 'data', 'text-center p-2')}{oPed.th('Situação', 'situacao', 'text-left p-2')}{oPed.th('Itens', 'itens', 'text-right p-2')}{oPed.th('Valor', 'vl', 'text-right p-2 pr-4')}</tr></thead>
+            <tbody>{oPed.ordenadas.map(pd => (
               <tr key={`${pd.fil_id}-${pd.pedido}`} className="border-t border-ink-700"><td className="p-2 pl-4 font-mono text-gray-300">{pd.pedido}</td><td className="p-2 text-center font-mono text-gray-400">{pd.fil_id}</td>
                 <td className="p-2 text-center font-mono text-gray-400">{dBR(pd.data)}</td><td className="p-2 text-xs text-gray-300">{SIT_PED[pd.situacao] || pd.situacao}</td>
                 <td className="p-2 text-right font-mono text-gray-400">{fmtN(pd.itens)}</td><td className="p-2 pr-4 text-right font-mono text-gray-200">{fmt(pd.vl)}</td></tr>))}</tbody></table>
@@ -189,13 +197,14 @@ export default function FichaFornecedor() {
         <div className="overflow-auto max-h-[50vh]">
           <table className="w-full text-sm">
             <thead className="bg-ink-900/70 text-gray-400 uppercase text-xs sticky top-0"><tr>
-              <th className="text-left p-2 pl-4">Documento</th><th className="text-center p-2">Parc.</th><th className="text-center p-2">Tipo</th><th className="text-center p-2">Filial</th>
-              <th className="text-center p-2">Vencto</th><th className="text-center p-2">Prorrogado</th><th className="text-right p-2">Valor</th><th className="text-right p-2">Saldo</th><th className="text-right p-2">Atraso</th><th className="text-left p-2 pr-4">Situação</th></tr></thead>
+              {oTit.th('Documento', 'documento', 'text-left p-2 pl-4')}{oTit.th('Parc.', 'parcela', 'text-center p-2')}{oTit.th('Tipo', 'tipo', 'text-center p-2')}{oTit.th('Doc. fiscal', 'doc_fiscal', 'text-center p-2', 'NF-E, NFS-E, DACTE... = Fiscal · PRO = sem nota de entrada')}{oTit.th('Filial', 'fil_id', 'text-center p-2')}
+              {oTit.th('Vencto', 'vencto', 'text-center p-2')}{oTit.th('Prorrogado', 'prorrogado', 'text-center p-2')}{oTit.th('Valor', 'valor', 'text-right p-2')}{oTit.th('Saldo', 'saldo', 'text-right p-2')}{oTit.th('Atraso', 'dias_atraso', 'text-right p-2')}{oTit.th('Situação', 'situacao', 'text-left p-2 pr-4')}</tr></thead>
             <tbody>
-              {f.titulos.map(t => (
-                <tr key={t.lancto} className={`border-t border-ink-700 ${t.reconhecido ? '' : 'opacity-70'}`}>
-                  <td className="p-2 pl-4 font-mono text-gray-200">{t.documento}<div className="text-[10px] text-gray-500">{t.hist}</div></td>
+              {oTit.ordenadas.map(t => (
+                <tr key={t.lancto} className={`border-t border-ink-700 hover:bg-ink-800/50 cursor-pointer ${t.reconhecido ? '' : 'opacity-70'}`} onClick={() => setTitAberto(t.lancto)} title="abrir o título">
+                  <td className="p-2 pl-4 font-mono text-prim-300">{t.documento}<div className="text-[10px] text-gray-500">{t.hist}</div></td>
                   <td className="p-2 text-center font-mono text-gray-400">{t.parcela}</td><td className="p-2 text-center text-gray-400">{t.tipo}</td>
+                  <td className="p-2 text-center text-xs"><span className={t.doc_fiscal === 'PRO' ? 'text-gray-400' : 'text-sky-300'}>{t.doc_fiscal || '—'}</span></td>
                   <td className="p-2 text-center font-mono text-gray-300">{t.fil_id}</td>
                   <td className="p-2 text-center font-mono text-gray-400">{dBR(t.vencto)}</td>
                   <td className="p-2 text-center font-mono text-gray-400">{t.prorrogado !== t.vencto ? dBR(t.prorrogado) : '—'}</td>
@@ -205,7 +214,7 @@ export default function FichaFornecedor() {
                   <td className="p-2 pr-4 text-xs">{t.reconhecido ? <span className="text-emerald-400">reconhecido</span> : <span className="text-amber-300">não reconhecido</span>}</td>
                 </tr>
               ))}
-              {f.titulos.length === 0 && <tr><td colSpan={10} className="p-6 text-center text-gray-500">Nenhum título em aberto.</td></tr>}
+               {f.titulos.length === 0 && <tr><td colSpan={11} className="p-6 text-center text-gray-500">Nenhum título em aberto.</td></tr>}
             </tbody>
           </table>
         </div>
@@ -214,9 +223,9 @@ export default function FichaFornecedor() {
       <div className="card overflow-hidden">
         <div className="bg-ink-900 px-4 py-3 border-b border-ink-700 text-sm font-semibold">Últimos pagamentos (12 meses)</div>
         <table className="w-full text-sm"><thead className="bg-ink-900/70 text-gray-400 uppercase text-xs"><tr>
-          <th className="text-left p-2 pl-4">Data</th><th className="text-left p-2">Documento</th><th className="text-center p-2">Vencto</th><th className="text-right p-2">Valor</th><th className="text-right p-2" title="em dias úteis: vencimento em fim de semana ou feriado conta a partir do próximo dia útil">Atraso</th><th className="text-left p-2">Forma de pagamento</th><th className="text-left p-2">Conta</th><th className="text-left p-2 pr-4">Histórico</th></tr></thead>
-          <tbody>{pg.ultimos.map((u, i) => (
-            <tr key={i} className="border-t border-ink-700"><td className="p-2 pl-4 font-mono text-gray-300">{dBR(u.data)}</td><td className="p-2 font-mono text-gray-400">{u.documento}-{u.parcela}</td>
+          {oPag.th('Data', 'data', 'text-left p-2 pl-4')}{oPag.th('Documento', 'documento', 'text-left p-2')}{oPag.th('Vencto', 'vencto', 'text-center p-2')}{oPag.th('Valor', 'valor', 'text-right p-2')}{oPag.th('Atraso', 'atraso', 'text-right p-2', 'em dias úteis: vencimento em fim de semana ou feriado conta a partir do próximo dia útil')}{oPag.th('Forma de pagamento', 'forma', 'text-left p-2')}{oPag.th('Conta', 'conta', 'text-left p-2')}{oPag.th('Histórico', 'hist', 'text-left p-2 pr-4')}</tr></thead>
+          <tbody>{oPag.ordenadas.map((u, i) => (
+            <tr key={i} className="border-t border-ink-700 hover:bg-ink-800/50 cursor-pointer" onClick={() => u.lancto && setTitAberto(u.lancto)} title="abrir o título"><td className="p-2 pl-4 font-mono text-gray-300">{dBR(u.data)}</td><td className="p-2 font-mono text-prim-300">{u.documento}-{u.parcela}</td>
               <td className="p-2 text-center font-mono text-gray-500">{dBR(u.vencto)}</td><td className="p-2 text-right font-mono text-gray-200">{fmt(u.valor)}</td>
               <td className="p-2 text-right font-mono"><span className={u.atraso > 0 ? 'text-amber-400' : 'text-emerald-400'}>{u.atraso > 0 ? `+${u.atraso}d` : u.atraso < 0 ? `${u.atraso}d` : 'no dia'}</span></td>
               <td className="p-2 text-xs text-gray-300">{u.forma || '—'}</td><td className="p-2 text-xs text-gray-400">{u.conta || '—'}</td>
@@ -224,6 +233,7 @@ export default function FichaFornecedor() {
             {pg.ultimos.length === 0 && <tr><td colSpan={8} className="p-6 text-center text-gray-500">Sem pagamentos no período.</td></tr>}</tbody></table>
       </div>
       {modal && <ModalAnalitico tipo="fornecedor" chave={f.agn_id} onClose={() => setModal(false)} />}
+      {titAberto && <ModalTitulo lancto={titAberto} onClose={() => setTitAberto(null)} />}
       {altItem && <ModalAlternativos produto={altItem.produto} descricao={altItem.descricao} agn={f.agn_id} onClose={() => setAltItem(null)} />}
     </div>
   );

@@ -142,6 +142,7 @@ export const MODULOS = {
     submenus: [
       { rota: '/pagamentos/painel',   label: 'Painel Executivo' },
       { rota: '/pagamentos/carteira', label: 'Carteira de Fornecedores' },
+      { rota: '/pagamentos/pagos',    label: 'Painel de Pagamentos' },
     ],
   },
 };

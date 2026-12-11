@@ -7,6 +7,7 @@ import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { api } from '../api/client';
+import { filtraBusca } from '../utils/busca';
 
 const fmt   = v => Number(v||0).toLocaleString('pt-BR', { style:'currency', currency:'BRL' });
 const fmtN  = v => Number(v||0).toLocaleString('pt-BR');
@@ -74,14 +75,8 @@ export default function Conciliacao() {
     if (filtroStatus === 'pendentes')   arr = arr.filter(l => l.qt_pend > 0);
     if (filtroStatus === 'conciliados') arr = arr.filter(l => l.qt_pend === 0 && l.qt_mov > 0);
     if (filtroStatus === 'criticos')    arr = arr.filter(l => l.aging.d90p > 0);
-    if (busca.trim()) {
-      const q = busca.toLowerCase();
-      arr = arr.filter(l =>
-        String(l.agn_id).includes(q) ||
-        (l.agn_nome || '').toLowerCase().includes(q) ||
-        (l.fil_nome || '').toLowerCase().includes(q)
-      );
-    }
+    // [11/12/2026] busca pelo que a tela mostra (data dd/mm/aaaa, valor 1.234,56, sem acento, varias palavras)
+    arr = filtraBusca(arr, busca, [x => x, x => `${x.documento ?? ''}${x.parcela ? '/' + x.parcela : ''}`]);
     arr.sort((a, b) => a.fil_id - b.fil_id || a.agn_id - b.agn_id);
     return arr;
   }, [resp, filtroStatus, busca]);
@@ -354,16 +349,8 @@ function ModalPendentes({ conta, resp, busy, erro, busca, setBusca, dataIni, dat
 
   const linhas = useMemo(() => {
     const arr = resp?.lancamentos || [];
-    if (!busca.trim()) return arr;
-    const q = busca.toLowerCase();
-    return arr.filter(l =>
-      (l.documento || '').toLowerCase().includes(q) ||
-      (l.historico || '').toLowerCase().includes(q) ||
-      (l.cp_nome || '').toLowerCase().includes(q) ||
-      String(l.cp_id || '').includes(q) ||
-      (l.tpd || '').toLowerCase().includes(q) ||
-      String(l.fil_id).includes(q)
-    );
+    // [11/12/2026] busca pelo que a tela mostra (filial com nome, data dd/mm/aaaa, valor 1.234,56)
+    return filtraBusca(arr, busca, [l => l, l => `${l.fil_id} - ${l.fil_nome || ''}`]);
   }, [resp, busca]);
 
   const somaFiltro = useMemo(() => linhas.reduce((s, l) => s + l.valor, 0), [linhas]);

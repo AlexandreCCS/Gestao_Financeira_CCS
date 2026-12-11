@@ -13,6 +13,8 @@ const MOD = 'CHEQUES';
 const temModulo = (u, cod) => u?.perm === 'A' || (u?.modulos || []).some(m => m.codigo === cod);
 const num = v => Number(v || 0);
 const n = v => (v == null || v === '' || Number.isNaN(Number(v))) ? 'NULL' : Number(v);
+// [11/12/2026] busca sem acento dos dois lados (o nome no Mega tem acento; ascii() so tirava do texto digitado)
+const SEM_ACENTO = c => `TRANSLATE(UPPER(${c}), UNISTR('\\00C1\\00C0\\00C2\\00C3\\00C4\\00C9\\00C8\\00CA\\00CB\\00CD\\00CC\\00CE\\00CF\\00D3\\00D2\\00D4\\00D5\\00D6\\00DA\\00D9\\00DB\\00DC\\00C7'), 'AAAAAEEEEIIIIOOOOOUUUUC')`;
 const ascii = (s, max) => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^\x20-\x7E]/g, ' ').replace(/'/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 const str = (s, max) => { const v = ascii(s, max); return v ? `'${v}'` : 'NULL'; };
 const isoDate = s => /^\d{4}-\d{2}-\d{2}$/.test(String(s || ''));
@@ -85,9 +87,9 @@ export default async function chequesRoutes(app) {
         FROM MEGA.GLO_AGENTES A
        WHERE A.AGN_TAB_IN_CODIGO = 53 AND A.AGN_PAD_IN_CODIGO = 1
          AND EXISTS (SELECT 1 FROM MEGA.GLO_AGENTES_ID I WHERE I.AGN_TAB_IN_CODIGO = 53 AND I.AGN_IN_CODIGO = A.AGN_IN_CODIGO AND I.AGN_TAU_ST_CODIGO = '${tau}')
-         AND (UPPER(A.AGN_ST_NOME) LIKE '%${q}%' OR UPPER(A.AGN_ST_FANTASIA) LIKE '%${q}%'
+         AND (${SEM_ACENTO('A.AGN_ST_NOME')} LIKE '%${q}%' OR ${SEM_ACENTO('A.AGN_ST_FANTASIA')} LIKE '%${q}%'
               ${cod ? `OR A.AGN_IN_CODIGO = ${cod}` : ''} ${dig.length >= 5 ? `OR REPLACE(REPLACE(REPLACE(A.AGN_ST_CGC, '.', ''), '/', ''), '-', '') LIKE '%${dig}%'` : ''})
-       ORDER BY CASE WHEN UPPER(A.AGN_ST_NOME) LIKE '${q}%' THEN 0 ELSE 1 END, A.AGN_ST_NOME
+       ORDER BY CASE WHEN ${SEM_ACENTO('A.AGN_ST_NOME')} LIKE '${q}%' THEN 0 ELSE 1 END, A.AGN_ST_NOME
        FETCH FIRST 25 ROWS ONLY`);
     return { itens: rows.map(r => ({ id: num(r.ID), nome: r.NOME || '', fantasia: r.FANT || '', cgc: r.CGC || '' })) };
   });
@@ -107,7 +109,7 @@ export default async function chequesRoutes(app) {
     if (p.com_saldo === 'R') w.push(`V.SALDO_REC > 0`);
     if (p.status) w.push(`V.STATUS = '${p.status === 'D' ? 'D' : 'B'}'`);
     if (p.seq) w.push(`V.SEQ = ${num(p.seq)}`);
-    const q = ascii(p.q || '', 60).toUpperCase();
+    const q = ascii(p.q || '', 60).toUpperCase().replace(/^R\$\s*/, '');   // [11/12/2026] "R$ 1.234,56" tambem
     let rankSql = '';
     if (q) {
       const dig = q.replace(/\D/g, '');
@@ -128,7 +130,7 @@ export default async function chequesRoutes(app) {
       const num0 = soDig ? dig.replace(/^0+/, '') : '';
       if (num0) rankSql = `CASE WHEN LTRIM(V.NUMERO, '0') = '${num0}' THEN 0 WHEN LTRIM(V.NUMERO, '0') LIKE '%${num0}%' THEN 1
                               WHEN V.SEQ = ${Number(dig) || 0}${dig.length <= 9 ? ` OR V.AGN = ${Number(dig)}` : ''} THEN 2 ELSE 3 END`;
-      w.push(`(UPPER(V.EMITENTE) LIKE '%${q}%' OR UPPER(V.AGN_NOME) LIKE '%${q}%' OR UPPER(V.AGN_FANTASIA) LIKE '%${q}%'
+      w.push(`(${SEM_ACENTO('V.EMITENTE')} LIKE '%${q}%' OR ${SEM_ACENTO('V.AGN_NOME')} LIKE '%${q}%' OR ${SEM_ACENTO('V.AGN_FANTASIA')} LIKE '%${q}%'
                ${dinheiro && Number.isFinite(val) ? `OR V.VALOR = ${val}` : ''}
                ${dig && !dinheiro ? `OR LTRIM(V.NUMERO, '0') LIKE '%${dig.replace(/^0+/, '')}%' OR V.CONTA LIKE '%${dig}%' OR V.SEQ = ${Number(dig) || 0}` : ''}
                ${soDig && dig.length <= 9 ? `OR V.AGN = ${Number(dig)} OR V.VALOR = ${Number(dig)}` : ''}

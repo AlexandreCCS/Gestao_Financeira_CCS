@@ -12,6 +12,7 @@ import {
   RefreshCw, X, Landmark, ArrowRight, Info, FileText
 } from 'lucide-react';
 import { api } from '../../api/client';
+import { casaBusca, filtraBusca, termosBusca, textoBusca } from '../../utils/busca';
 import { lerExtratoCnab240 } from './cnab240';
 
 const fmt = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -373,10 +374,10 @@ function Conferencia({ conf, recarregar }) {
   const porCat = useMemo(() => { const m = {}; itens.forEach(i => { const k = catDe(i); m[k] = (m[k] || 0) + 1; }); return m; }, [itens]);
   const tpds = useMemo(() => [...new Set(itens.map(i => i.linhas[0]?.tpd).filter(Boolean))].sort(), [itens]);
   const filtrados = useMemo(() => {
-    const q = busca.trim().toUpperCase(), mn = vmin === '' ? null : Number(vmin), mx = vmax === '' ? null : Number(vmax);
+    const q = termosBusca(busca), mn = vmin === '' ? null : Number(vmin), mx = vmax === '' ? null : Number(vmax);
     const lista = itens.filter(i => (cat === 'todas' || catDe(i) === cat) && (!tpd || i.linhas[0]?.tpd === tpd) && (!dc || i.linhas[0]?.natureza === dc)
       && (mn == null || i.valor_banco >= mn) && (mx == null || i.valor_banco <= mx)
-      && (!q || JSON.stringify([i.linhas.map(l => [l.historico, l.documento]), megaDe(i)]).toUpperCase().includes(q)));
+      && casaBusca(textoBusca([i, megaDe(i)]), q)); // [11/12/2026] data dd/mm/aaaa, valor 1.234,56, sem acento
     // ordem: categoria (automatica primeiro), depois data e valor
     const ord = Object.fromEntries(CATS.map((c, k) => [c.k, k]));
     return lista.sort((a, b) => (ord[catDe(a)] - ord[catDe(b)]) || String(a.data).localeCompare(String(b.data)) || (b.valor_banco - a.valor_banco));
@@ -532,7 +533,7 @@ function PainelManual({ item, conta, onFechar, onEscolher }) {
   const [marc, setMarc] = useState({}); const [q, setQ] = useState('');
   useEffect(() => { setDados(null); api.cbCandidatos({ conta, cba: item.linhas[0].cba, dias }).then(setDados).catch(e => setErro(e.message)); }, [item, conta, dias]);
   useEffect(() => { const f = e => { if (e.key === 'Escape') onFechar(); }; window.addEventListener('keydown', f); return () => window.removeEventListener('keydown', f); }, [onFechar]);
-  const movs = (dados?.movs || []).filter(m => !q || JSON.stringify(m).toUpperCase().includes(q.toUpperCase()));
+  const movs = filtraBusca(dados?.movs || [], q);
   const escolhidos = (dados?.movs || []).filter(m => marc[`${m.seq}.${m.lancto}`]);
   const soma = r2(escolhidos.reduce((s, m) => s + m.valor, 0)), alvo = r2(item.valor_banco), dif = r2(alvo - soma);
   return (

@@ -168,14 +168,19 @@ export const api = {
   creditoExemplo:    ()    => req('/credito/exemplo'),
   creditoPainel:     ()    => req('/credito/painel'),
   // [04/12/2026 - Alexandre Carvalho] inteligencia de pagamentos (contas a pagar)
-  pagPainel:     ()    => req('/pagamentos/painel'),
-  pagCarteira:   ()    => req('/pagamentos/carteira'),
+  // [11/12/2026 macmini] qs = filtros do BI (vis, fil, grupo, de, ate, base) ja montados por FiltroBI.jsx
+  pagPainel:     (qs = '') => req(`/pagamentos/painel${qs ? '?' + qs : ''}`),
+  pagCarteira:   (qs = '') => req(`/pagamentos/carteira${qs ? '?' + qs : ''}`),
+  pagFiliais:    ()    => req('/pagamentos/filiais'),
+  pagTitulo:     (lancto) => req(`/pagamentos/titulo/${lancto}`),
+  pagPagos:      (qs) => req(`/pagamentos/pagos?${qs}`),
+  pagRateioOpcoes: () => req('/pagamentos/rateio-opcoes'),
   pagFornecedor: (agn) => req(`/pagamentos/fornecedor/${agn}`),
   // [11/12/2026 macmini] fornecedores de um item (24 m) com o ultimo pedido de cada um - modal Alternativos da Ficha
   pagItemFornecedores: (pro, agn) => req(`/pagamentos/item/${pro}/fornecedores${agn ? `?agn=${agn}` : ''}`),
   pagParametros: ()    => req('/pagamentos/parametros'),
   pagExemplo:    ()    => req('/pagamentos/exemplo'),
-  pagAnalitico:  (tipo, chave) => req(`/pagamentos/analitico?tipo=${encodeURIComponent(tipo)}${chave != null ? `&chave=${encodeURIComponent(chave)}` : ''}`),
+  pagAnalitico:  (tipo, chave, qs = '') => req(`/pagamentos/analitico?tipo=${encodeURIComponent(tipo)}${chave != null ? `&chave=${encodeURIComponent(chave)}` : ''}${qs ? '&' + qs : ''}`),
   pagSalvarParametros: (parametros) => req('/pagamentos/parametros', { method: 'PUT', body: JSON.stringify({ parametros }) }),
 
   // [10/07/2026 - Alexandre Carvalho] liberacao de data de baixa

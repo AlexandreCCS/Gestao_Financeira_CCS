@@ -17,6 +17,9 @@ import { megaQuery, megaExec } from '../soap/mega.js';
 
 const num = v => Number(v || 0);
 // sanitiza texto que entra em literal SQL (dobra aspas, corta tamanho)
+// [11/12/2026] busca sem acento dos dois lados (nome no Mega tem acento; "joao" acha "JOÃO")
+const SEM_ACENTO = c => `TRANSLATE(UPPER(${c}), UNISTR('\\00C1\\00C0\\00C2\\00C3\\00C4\\00C9\\00C8\\00CA\\00CB\\00CD\\00CC\\00CE\\00CF\\00D3\\00D2\\00D4\\00D5\\00D6\\00DA\\00D9\\00DB\\00DC\\00C7'), 'AAAAAEEEEIIIIOOOOOUUUUC')`;
+const semAcentoJs = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const lit = (s, max) => String(s ?? '').slice(0, max).replace(/'/g, "''");
 // mensagem amigavel de RAISE_APPLICATION_ERROR (-209xx) sem o prefixo ORA
 const oraMsg = e => {
@@ -79,8 +82,9 @@ export default async function liberacaoAgentesRoutes(app) {
     if (q.length < 2) return { agentes: [] };
     const cond = /^\d+$/.test(q)
       ? `G.AGN_IN_CODIGO = ${num(q)}`
-      : `(UPPER(G.AGN_ST_NOME) LIKE '%${lit(q.toUpperCase(), 60)}%'
-          OR UPPER(G.AGN_ST_FANTASIA) LIKE '%${lit(q.toUpperCase(), 60)}%')`;
+      : `(${SEM_ACENTO('G.AGN_ST_NOME')} LIKE '%${lit(semAcentoJs(q).toUpperCase(), 60)}%'
+          OR ${SEM_ACENTO('G.AGN_ST_FANTASIA')} LIKE '%${lit(semAcentoJs(q).toUpperCase(), 60)}%'
+          ${q.replace(/\D/g, '').length >= 5 ? `OR REGEXP_REPLACE(G.AGN_ST_CGC,'[^0-9]','') LIKE '%${q.replace(/\D/g, '')}%'` : ''})`;
 
     const rows = await megaQuery(`
       SELECT A.AGN, A.NOME, A.LIBERADO, NVL(R.QT, 0) QT_ATRASO, NVL(R.VL, 0) VL_ATRASO

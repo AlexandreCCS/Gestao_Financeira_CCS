@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { api } from '../api/client';
+import { filtraBusca } from '../utils/busca';
 
 const fmt   = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN  = v => Number(v || 0).toLocaleString('pt-BR');
@@ -120,11 +121,8 @@ function AbaTitulos({ onContexto, refresh }) {
     let arr = resp.titulos;
     if (fil !== 'todas') arr = arr.filter(t => String(t.fil_id) === fil);
     if (forma !== 'todas') arr = arr.filter(t => (t.forma_receb || '(sem forma)') === forma);
-    if (busca.trim()) {
-      const q = busca.toLowerCase();
-      arr = arr.filter(t => String(t.agn_id).includes(q) || (t.cliente || '').toLowerCase().includes(q) ||
-        (t.documento || '').toLowerCase().includes(q));
-    }
+    // [11/12/2026] busca pelo que a tela mostra (data dd/mm/aaaa, valor 1.234,56, sem acento, varias palavras)
+    arr = filtraBusca(arr, busca, [t => t, l => `${l.documento}${l.parcela ? '/' + l.parcela : ''}`]);
     const ex = SORTS[sort.k] || SORTS.vencto;
     return [...arr].sort((a, b) => { const va = ex(a), vb = ex(b); const c = va < vb ? -1 : va > vb ? 1 : 0; return sort.asc ? c : -c; });
   }, [resp, fil, forma, busca, sort]);
@@ -347,11 +345,7 @@ function AbaHistorico({ refresh }) {
   const linhas = useMemo(() => {
     let ls = resp?.liberacoes || [];
     if (filtro !== 'todas') ls = ls.filter(l => l.status === filtro);
-    if (busca.trim()) {
-      const q = busca.toLowerCase();
-      ls = ls.filter(l => (l.cliente || '').toLowerCase().includes(q) || (l.documento || '').toLowerCase().includes(q) ||
-        (l.usu_liberou_nome || '').toLowerCase().includes(q) || (l.usu_executou_nome || '').toLowerCase().includes(q));
-    }
+    ls = filtraBusca(ls, busca, [l => l, l => `${l.documento}${l.parcela ? '/' + l.parcela : ''}`]);
     return ls;
   }, [resp, filtro, busca]);
   const kpi = useMemo(() => {
@@ -448,10 +442,7 @@ function AbaTrocas() {
   const linhas = useMemo(() => {
     let ls = resp?.trocas || [];
     if (tipo !== 'todos') ls = ls.filter(t => t.tipo === tipo);
-    if (busca.trim()) {
-      const q = busca.toLowerCase();
-      ls = ls.filter(t => (t.cliente || '').toLowerCase().includes(q) || (t.documento || '').toLowerCase().includes(q) || (t.usuario || '').toLowerCase().includes(q));
-    }
+    ls = filtraBusca(ls, busca, [t => t, l => `${l.documento}${l.parcela ? '/' + l.parcela : ''}`]);
     return ls;
   }, [resp, tipo, busca]);
   function exportXlsx() {

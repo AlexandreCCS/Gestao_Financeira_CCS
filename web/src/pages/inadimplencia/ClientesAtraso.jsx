@@ -8,6 +8,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Filter, FileSpreadsheet, Search, AlertTriangle, Users, Clock, ShieldOff, ChevronUp, ChevronDown } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { api } from '../../api/client';
+import { filtraBusca } from '../../utils/busca';
 
 const fmt   = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN  = v => Number(v || 0).toLocaleString('pt-BR');
@@ -130,14 +131,8 @@ export default function ClientesAtraso() {
     let arr = universo;
     if (!incluirIsentos) arr = arr.filter(t => !t.isento);
     if (faixa !== 'todas') arr = arr.filter(t => t.faixa === faixa);
-    if (busca.trim()) {
-      const q = busca.toLowerCase();
-      arr = arr.filter(t =>
-        String(t.agn_id).includes(q) ||
-        (t.cliente || '').toLowerCase().includes(q) ||
-        (t.documento || '').toLowerCase().includes(q)
-      );
-    }
+    // [11/12/2026] busca pelo que a tela mostra (data dd/mm/aaaa, valor 1.234,56, sem acento, varias palavras)
+    arr = filtraBusca(arr, busca, [x => x, x => `${x.documento ?? ''}${x.parcela ? '/' + x.parcela : ''}`]);
     return ordena(arr, SORTS[sort.k] || SORTS.saldo, sort.asc);
   }, [resp, universo, incluirIsentos, faixa, busca, sort]);
 

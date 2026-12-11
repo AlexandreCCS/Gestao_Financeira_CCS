@@ -8,6 +8,7 @@ import * as XLSX from 'xlsx';
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { api } from '../api/client';
+import { casaBusca, termosBusca, textoBusca } from '../utils/busca';
 import PagarPeriodo from './fluxo/PagarPeriodo';
 
 const fmt   = v => Number(v||0).toLocaleString('pt-BR', { style:'currency', currency:'BRL' });
@@ -432,11 +433,8 @@ function ModalContas({ onClose }) {
     } catch (e) { alert(e.message || 'Erro'); setBusy(false); }
   }
 
-  const list = contas.filter(c => {
-    if (!filtro) return true;
-    const q = filtro.toLowerCase();
-    return String(c.id).includes(q) || (c.nome || '').toLowerCase().includes(q);
-  });
+  const termosF = termosBusca(filtro);
+  const list = contas.filter(c => casaBusca(textoBusca([c.id, c.nome]), termosF));
   const ativos = contas.filter(c => c.ativo).length;
 
   return (
@@ -607,8 +605,8 @@ function ModalResumo({ dataIni, dataFim, tipo: tipoIni = 'CR', filiais, prev = '
   const total = r?.total?.valor || 0;
   const pct = v => total > 0 ? (v / total * 100) : 0;
   const agentes = useMemo(() => {
-    const q = busca.trim().toLowerCase();
-    return (r?.por_agente || []).filter(a => !q || a.nome.toLowerCase().includes(q) || String(a.agn_id).includes(q));
+    const termos = termosBusca(busca);
+    return (r?.por_agente || []).filter(a => casaBusca(a, termos));
   }, [r, busca]);
   const periodo = dataIni === dataFim ? fmtBr(dataIni) : `${fmtBr(dataIni)} a ${fmtBr(dataFim)}`;
 
@@ -945,25 +943,14 @@ function ModalDocumentos({ data, tipo, filiais, prev = 'N', v3 = {}, onClose }) 
   function alternaSort(k) { setSort(s => s.k === k ? { k, asc: !s.asc } : { k, asc: true }); }
 
   const docsFiltrados = useMemo(() => {
-    const q = busca.trim().toLowerCase();
+    const q = termosBusca(busca);
     const arr = docs.filter(d => {
       if (statusFiltro !== 'TODOS' && d.status !== statusFiltro) return false;
       if (filFiltro   !== 'todas' && String(d.filial) !== filFiltro) return false;
       if (formaFiltro !== 'todas' && d.forma !== formaFiltro) return false;
       if (tpdFiltro   !== 'todos' && d.tipo_doc !== tpdFiltro) return false;
-      if (!q) return true;
-      return (
-        String(d.documento).toLowerCase().includes(q) ||
-        String(d.parcela).toLowerCase().includes(q) ||
-        d.nome_agente.toLowerCase().includes(q) ||
-        d.cgc.toLowerCase().includes(q) ||
-        String(d.cod_agente).includes(q) ||
-        d.tipo_doc.toLowerCase().includes(q) ||
-        d.historico.toLowerCase().includes(q) ||
-        (d.caixa_nome || '').toLowerCase().includes(q) ||
-        String(d.caixa_id || '').includes(q) ||
-        (d.forma || '').toLowerCase().includes(q)
-      );
+      // [11/12/2026] busca pelo que a tela mostra (doc/parcela, data dd/mm/aaaa, valor 1.234,56, sem acento, varias palavras)
+      return casaBusca(textoBusca([d, `${d.documento}/${d.parcela}`]), q);
     });
     const ex = DOCS_SORTS[sort.k] || DOCS_SORTS.valor;
     return arr.sort((a, b) => {

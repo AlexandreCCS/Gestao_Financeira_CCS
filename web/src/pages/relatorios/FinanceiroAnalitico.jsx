@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { api } from '../../api/client';
+import { filtraBusca } from '../../utils/busca';
 
 /* ---------- formatação ---------- */
 const fmt   = v => Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -189,12 +190,8 @@ export default function FinanceiroAnalitico() {
   const linhas = useMemo(() => {
     if (!vis) return [];
     const base = aba === 'resumo' ? vis.porAgente : vis.titulos;
-    const t = busca.trim().toLowerCase();
-    const filtrada = !t ? base : base.filter(x =>
-      (x.agente || '').toLowerCase().includes(t) ||
-      String(x.agn).includes(t) ||
-      (x.docto || '').toLowerCase().includes(t) ||
-      (x.forma || '').toLowerCase().includes(t));
+    // [11/12/2026] busca pelo que a tela mostra (data dd/mm/aaaa, valor 1.234,56, sem acento, varias palavras)
+    const filtrada = filtraBusca(base, busca);
     const c = ordem.campo, s = ordem.asc ? 1 : -1;
     return [...filtrada].sort((a, b) => {
       const va = a[c] ?? '', vb = b[c] ?? '';

@@ -8,6 +8,9 @@ import * as XLSX from 'xlsx';
 import { api, getSession } from '../../api/client';
 import { ClasseBadge } from '../credito/CarteiraCredito.jsx';
 import { ResumoExecutivo } from './ModalAnalitico.jsx';
+import FiltroBI, { useFiltroBI, descreveFiltroBI } from './FiltroBI.jsx';
+import { useOrdena } from './ordena.jsx';
+import { filtraBusca } from '../../utils/busca.js';
 
 const fmt  = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN = v => Number(v || 0).toLocaleString('pt-BR');
@@ -36,31 +39,32 @@ export default function CarteiraFornecedores() {
   const [busca, setBusca] = useState('');
   const [classe, setClasse] = useState(['A','B','C','D','E'].includes(sp.get('classe')) ? sp.get('classe') : 'todas');
   const [soComSaldo, setSoComSaldo] = useState(true);
-  const [incluirGrupo, setIncluirGrupo] = useState(false);
-  const [ordem, setOrdem] = useState('score');
+  // [11/12/2026 macmini] filtros do BI (Geral/PRO/Fiscal, empresas, grupo, periodo) e ordenacao por qualquer coluna
+  const filtro = useFiltroBI();
+  const incluirGrupo = filtro.f.grupo;
 
   async function carregar() {
     setBusy(true); setErro('');
-    try { setResp(await api.pagCarteira()); } catch (e) { setErro(e.message || 'Erro ao carregar carteira'); setResp(null); }
+    try { setResp(await api.pagCarteira(filtro.qs)); } catch (e) { setErro(e.message || 'Erro ao carregar carteira'); setResp(null); }
     finally { setBusy(false); }
   }
-  useEffect(() => { carregar(); }, []);
+  useEffect(() => { carregar(); }, [filtro.qs]);   // eslint-disable-line react-hooks/exhaustive-deps
 
-  const linhas = useMemo(() => {
+  const filtradas = useMemo(() => {
     if (!resp) return [];
     let arr = resp.fornecedores;
     if (!incluirGrupo) arr = arr.filter(f => !f.grupo);
     if (soComSaldo) arr = arr.filter(f => f.saldo_total > 0 || f.saldo_nr > 0);
     if (classe !== 'todas') arr = arr.filter(f => f.classe === classe);
-    if (busca.trim()) { const q = busca.toLowerCase(); arr = arr.filter(f => String(f.agn_id).includes(q) || (f.fornecedor || '').toLowerCase().includes(q)); }
-    const key = { score: f => f.score || 0, vencido: f => f.saldo_vencido, saldo: f => f.saldo_total, av30: f => f.av30, pago: f => f.pago_12m, compras: f => f.compras_12m }[ordem] || (f => f.score || 0);
-    return [...arr].sort((a, b) => key(b) - key(a));
-  }, [resp, incluirGrupo, soComSaldo, classe, busca, ordem]);
+    return filtraBusca(arr, busca, ['agn_id', 'fornecedor', 'classe', 'score', 'saldo_total', 'saldo_vencido', 'av30', 'compras_12m', 'pago_12m']);
+  }, [resp, incluirGrupo, soComSaldo, classe, busca]);
+  const { ordenadas: linhas, th } = useOrdena(filtradas);
+  const per = filtro.f.de || filtro.f.ate ? 'período' : '12m';
 
   function exportXlsx() {
     const dados = linhas.map(f => ({
       'Cód.': f.agn_id, Fornecedor: f.fornecedor, Score: f.score, Classe: f.classe,
-      'Saldo real': f.saldo_total, 'Vencido': f.saldo_vencido, 'A vencer': f.saldo_avencer, 'A vencer 7d': f.av7, 'A vencer 30d': f.av30,
+      'Saldo real': f.saldo_total, 'Fiscal (com nota)': f.saldo_fiscal, 'PRO (sem nota)': f.saldo_pro, 'Vencido': f.saldo_vencido, 'A vencer': f.saldo_avencer, 'A vencer 7d': f.av7, 'A vencer 30d': f.av30,
       'Vencido 180+': f.vl_180p, 'Títulos': f.qt_tit_total, 'Títulos vencidos': f.qt_tit_vencidos, 'Maior atraso (d)': f.maior_atraso_dias,
       'Prorrogados': f.qt_prorrogados, 'Não reconhecido': f.saldo_nr, 'Pago 12m': f.pago_12m, 'Pagamentos 12m': f.qt_pag_12m,
       'Atraso médio da Quality (d)': f.atraso_medio_12m, '% pago no prazo': f.pct_prazo_12m, '% dos pagamentos': f.share_12m,
@@ -73,6 +77,7 @@ export default function CarteiraFornecedores() {
     }));
     const ws = XLSX.utils.json_to_sheet(dados); const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Carteira de Fornecedores');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Filtro', descreveFiltroBI(filtro.f)], ['Compras e pagamentos', per === '12m' ? 'últimos 12 meses' : 'período do filtro']]), 'Filtro');
     XLSX.writeFile(wb, `carteira-fornecedores-${new Date().toISOString().slice(0, 10)}.xlsx`);
   }
 
@@ -90,6 +95,7 @@ export default function CarteiraFornecedores() {
         </div>
       </div>
 
+      <FiltroBI filtro={filtro} nota="Saldos: títulos em aberto (com período, só os que vencem/foram emitidos no intervalo). Compras: pedidos emitidos no período; pagamentos: data do pagamento (sem período, 12 meses). Score e classe: cálculo diário." />
       {erro && <div className="bg-red-900/40 text-red-200 text-sm rounded p-3">{erro}</div>}
 
       <ResumoExecutivo paragrafos={resp?.resumo} />
@@ -125,26 +131,22 @@ export default function CarteiraFornecedores() {
                 </button>
               ))}
             </div>
-            <select className="bg-ink-800 text-xs text-gray-300 rounded px-2 py-1" value={ordem} onChange={e => setOrdem(e.target.value)}>
-              <option value="score">ordenar por score</option><option value="vencido">por vencido</option><option value="saldo">por saldo real</option>
-              <option value="av30">por a vencer 30d</option><option value="pago">por pago 12m</option><option value="compras">por compras 12m</option>
-            </select>
             <label className="flex items-center gap-1.5 text-xs text-gray-300 ml-2 cursor-pointer"><input type="checkbox" checked={soComSaldo} onChange={e => setSoComSaldo(e.target.checked)} /> só com saldo em aberto</label>
-            <label className="flex items-center gap-1.5 text-xs text-gray-300 cursor-pointer"><input type="checkbox" checked={incluirGrupo} onChange={e => setIncluirGrupo(e.target.checked)} /> incluir empresas do grupo</label>
             <div className="ml-auto flex items-center gap-2 bg-ink-800 px-2 rounded">
               <Search size={14} className="text-gray-500" />
-              <input className="bg-transparent outline-none py-1 text-sm w-52" placeholder="Buscar fornecedor ou código..." value={busca} onChange={e => setBusca(e.target.value)} />
+              <input className="bg-transparent outline-none py-1 text-sm w-52" placeholder="Buscar fornecedor, código, valor..." value={busca} onChange={e => setBusca(e.target.value)} />
             </div>
             <button className="btn-ghost" onClick={exportXlsx} disabled={linhas.length === 0}><FileSpreadsheet size={16} /> Excel</button>
           </div>
-          <div className="px-4 py-2 bg-ink-900/50 border-b border-ink-700 text-xs text-gray-400">{fmtN(linhas.length)} fornecedor(es) — clique numa linha para abrir a ficha</div>
+          <div className="px-4 py-2 bg-ink-900/50 border-b border-ink-700 text-xs text-gray-400">{fmtN(linhas.length)} fornecedor(es) — clique numa linha para abrir a ficha; no título da coluna para ordenar{busy && ' · atualizando…'}</div>
           <div className="overflow-auto max-h-[58vh]">
             <table className="w-full text-sm">
               <thead className="bg-ink-900/70 text-gray-400 uppercase text-xs sticky top-0">
                 <tr>
-                  <th className="text-left p-2 pl-4">Fornecedor</th><th className="text-center p-2 w-16">Classe</th><th className="text-left p-2 w-40">Score</th>
-                  <th className="text-right p-2">Saldo real</th><th className="text-right p-2">Vencido</th><th className="text-right p-2">A vencer 30d</th>
-                  <th className="text-right p-2">Maior atraso</th><th className="text-right p-2">Compras 12m</th><th className="text-center p-2" title="média de fornecedores alternativos nos itens comprados">Altern.</th><th className="text-right p-2">Pago 12m</th><th className="text-right p-2 pr-4">No prazo</th>
+                  {th('Fornecedor', 'fornecedor', 'text-left p-2 pl-4')}{th('Classe', 'classe', 'text-center p-2 w-16')}{th('Score', 'score', 'text-left p-2 w-40')}
+                  {th('Saldo real', 'saldo_total', 'text-right p-2')}{th('Vencido', 'saldo_vencido', 'text-right p-2')}{th('A vencer 30d', 'av30', 'text-right p-2')}
+                  {th('Maior atraso', 'maior_atraso_dias', 'text-right p-2')}{th(`Compras ${per}`, 'compras_12m', 'text-right p-2')}{th('Altern.', 'media_alt', 'text-center p-2', 'média de fornecedores alternativos nos itens comprados')}
+                  {th(`Pago ${per}`, 'pago_12m', 'text-right p-2')}{th('No prazo', 'pct_prazo_12m', 'text-right p-2 pr-4')}
                 </tr>
               </thead>
               <tbody>

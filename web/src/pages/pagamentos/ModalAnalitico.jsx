@@ -8,32 +8,25 @@ import { X, FileSpreadsheet, Search } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { api } from '../../api/client';
 import { ClasseBadge } from '../credito/CarteiraCredito.jsx';
+import { filtraBusca } from '../../utils/busca.js';
+import { useOrdena } from './ordena.jsx';
+import ModalTitulo from './ModalTitulo.jsx';
 
 const fmt  = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN = v => Number(v || 0).toLocaleString('pt-BR');
 const dBR  = s => s ? s.split('-').reverse().join('/') : '—';
-// [11/12/2026] "Filtrar nao pesquisa" (devolutiva Quality): a busca olhava o dado cru (2026-11-26, 1234.56). Agora cada valor entra
-// tambem como aparece na tela: data dd/mm/aaaa e numero no formato brasileiro (1.234,56 / 1234,56 / R$ 1.234,56).
-const textoBusca = l => Object.values(l).map(v => {
-  if (v == null) return '';
-  if (typeof v === 'number') return [String(v), v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }),
-    v.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: false }), fmtN(v), fmt(v)].join(' ');
-  const t = String(v);
-  return /^\d{4}-\d{2}-\d{2}/.test(t) ? `${t} ${dBR(t.slice(0, 10))}` : t;
-}).join(' | ').toLowerCase();
-
-export default function ModalAnalitico({ tipo, chave, onClose, titulo }) {
+// [11/12/2026] "Filtrar nao pesquisa" (devolutiva Quality): busca unica do Gestor (utils/busca.js) - data dd/mm/aaaa, valor 1.234,56,
+// sem acento, varias palavras. [11/12/2026 macmini] qs = filtros do BI (o numero clicado e a lista batem); colunas ordenaveis;
+// clicar no documento abre o titulo (ModalTitulo), clicar no fornecedor abre a ficha.
+export default function ModalAnalitico({ tipo, chave, onClose, titulo, qs = '' }) {
   const nav = useNavigate();
   const [r, setR] = useState(null); const [erro, setErro] = useState(''); const [busca, setBusca] = useState('');
-  useEffect(() => { setR(null); setErro(''); if (!tipo) return; api.pagAnalitico(tipo, chave).then(setR).catch(e => setErro(e.message || 'Erro ao carregar')); }, [tipo, chave]);
+  const [titAberto, setTitAberto] = useState(null);
+  useEffect(() => { setR(null); setErro(''); if (!tipo) return; api.pagAnalitico(tipo, chave, qs).then(setR).catch(e => setErro(e.message || 'Erro ao carregar')); }, [tipo, chave, qs]);
   useEffect(() => { const h = e => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h); }, [onClose]);
 
-  const linhas = useMemo(() => {
-    if (!r) return [];
-    if (!busca.trim()) return r.linhas;
-    const q = busca.toLowerCase();
-    return r.linhas.filter(l => textoBusca(l).includes(q));
-  }, [r, busca]);
+  const filtradas = useMemo(() => (r ? filtraBusca(r.linhas, busca) : []), [r, busca]);
+  const { ordenadas: linhas, th } = useOrdena(filtradas, { documento: l => `${l.documento}-${l.parcela}`, situacao: l => (l.reconhecido ? 1 : 0) });
   const totalFiltro = useMemo(() => linhas.reduce((x, l) => x + Number(l.saldo ?? l.valor ?? 0), 0), [linhas]);
 
   function exportXlsx() {
@@ -43,6 +36,9 @@ export default function ModalAnalitico({ tipo, chave, onClose, titulo }) {
   }
   if (!tipo) return null;
   const t = r?.tipo || 'titulos';
+  const Doc = ({ l }) => (l.lancto
+    ? <span className="font-mono text-prim-300 hover:underline cursor-pointer" title="abrir o título" onClick={e => { e.stopPropagation(); setTitAberto(l.lancto); }}>{l.documento}-{l.parcela}</span>
+    : <span className="font-mono text-gray-400">{l.documento}-{l.parcela}</span>);
   return (
     <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
       <div className="card w-full max-w-6xl max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
@@ -51,7 +47,7 @@ export default function ModalAnalitico({ tipo, chave, onClose, titulo }) {
             <div className="text-sm font-semibold text-prim-400">{r?.titulo || titulo || 'Analítico'}</div>
             <div className="text-xs text-gray-400">{r ? <>{fmtN(r.qt)} linha(s) · total {fmt(r.total)}{busca && <> · filtro: {fmtN(linhas.length)} linha(s), {fmt(totalFiltro)}</>}{r.qt >= 3000 && ' · lista limitada a 3.000 linhas'}</> : 'Carregando...'}</div>
           </div>
-          <div className="flex items-center gap-2 bg-ink-800 px-2 rounded"><Search size={14} className="text-gray-500" /><input className="bg-transparent outline-none py-1 text-sm w-48" placeholder="Filtrar (nome, documento, data, valor)..." value={busca} onChange={e => setBusca(e.target.value)} /></div>
+          <div className="flex items-center gap-2 bg-ink-800 px-2 rounded"><Search size={14} className="text-gray-500" /><input className="bg-transparent outline-none py-1 text-sm w-56" placeholder="Filtrar (nome, documento, data, valor)..." value={busca} onChange={e => setBusca(e.target.value)} /></div>
           <button className="btn-ghost" onClick={exportXlsx} disabled={!linhas.length}><FileSpreadsheet size={16} /> Excel</button>
           <button className="btn-ghost" onClick={onClose}><X size={16} /></button>
         </div>
@@ -60,30 +56,36 @@ export default function ModalAnalitico({ tipo, chave, onClose, titulo }) {
           {t === 'titulos' && (
             <table className="w-full text-sm">
               <thead className="bg-ink-900/70 text-gray-400 uppercase text-xs sticky top-0"><tr>
-                <th className="text-left p-2 pl-4">Fornecedor</th><th className="text-center p-2">Classe</th><th className="text-left p-2">Documento</th><th className="text-center p-2">Tipo</th><th className="text-center p-2">Filial</th>
-                <th className="text-center p-2">Vencto</th><th className="text-center p-2">Prorrog.</th><th className="text-right p-2">Valor</th><th className="text-right p-2">Saldo</th><th className="text-right p-2">Atraso</th><th className="text-left p-2 pr-4">Situação</th></tr></thead>
+                {th('Fornecedor', 'fornecedor', 'text-left p-2 pl-4')}{th('Classe', 'classe', 'text-center p-2')}{th('Documento', 'documento', 'text-left p-2')}{th('Tipo', 'tipo', 'text-center p-2')}
+                {th('Doc. fiscal', 'doc_fiscal', 'text-center p-2', 'NF-E, NFS-E, DACTE... = Fiscal · PRO = sem nota de entrada')}{th('Filial', 'fil_id', 'text-center p-2')}
+                {th('Emissão', 'emissao', 'text-center p-2')}{th('Vencto', 'vencto', 'text-center p-2')}{th('Prorrog.', 'prorrogado', 'text-center p-2')}
+                {th('Valor', 'valor', 'text-right p-2')}{th('Saldo', 'saldo', 'text-right p-2')}{th('Atraso', 'dias_atraso', 'text-right p-2')}{th('Situação', 'situacao', 'text-left p-2 pr-4')}</tr></thead>
               <tbody>{linhas.map(l => (
-                <tr key={l.lancto} className="border-t border-ink-700 hover:bg-ink-800/50 cursor-pointer" onClick={() => nav(`/pagamentos/fornecedor/${l.agn_id}`)}>
-                  <td className="p-2 pl-4"><div className="text-gray-200">{l.fornecedor}</div><div className="text-[10px] text-gray-500 font-mono">cód. {l.agn_id}{l.hist ? ` · ${l.hist}` : ''}</div></td>
+                <tr key={l.lancto} className="border-t border-ink-700 hover:bg-ink-800/50 cursor-pointer" onClick={() => setTitAberto(l.lancto)} title="abrir o título">
+                  <td className="p-2 pl-4"><div className="text-gray-200 hover:underline" onClick={e => { e.stopPropagation(); nav(`/pagamentos/fornecedor/${l.agn_id}`); }} title="abrir a ficha do fornecedor">{l.fornecedor}</div><div className="text-[10px] text-gray-500 font-mono">cód. {l.agn_id}{l.hist ? ` · ${l.hist}` : ''}</div></td>
                   <td className="p-2 text-center"><ClasseBadge classe={l.classe} /></td>
-                  <td className="p-2 font-mono text-gray-300">{l.documento}-{l.parcela}</td><td className="p-2 text-center text-gray-400">{l.tipo}</td>
-                  <td className="p-2 text-center font-mono text-gray-300">{l.fil_id}</td><td className="p-2 text-center font-mono text-gray-400">{dBR(l.vencto)}</td>
+                  <td className="p-2"><Doc l={l} /></td><td className="p-2 text-center text-gray-400">{l.tipo}</td>
+                  <td className="p-2 text-center text-xs"><span className={l.doc_fiscal === 'PRO' ? 'text-gray-400' : 'text-sky-300'}>{l.doc_fiscal || '—'}</span></td>
+                  <td className="p-2 text-center font-mono text-gray-300">{l.fil_id}</td><td className="p-2 text-center font-mono text-gray-500">{dBR(l.emissao)}</td><td className="p-2 text-center font-mono text-gray-400">{dBR(l.vencto)}</td>
                   <td className="p-2 text-center font-mono text-gray-400">{l.prorrogado !== l.vencto ? dBR(l.prorrogado) : '—'}</td>
                   <td className="p-2 text-right font-mono text-gray-400">{fmt(l.valor)}</td><td className="p-2 text-right font-mono text-gray-200">{fmt(l.saldo)}</td>
                   <td className="p-2 text-right font-mono"><span className={l.dias_atraso > 90 ? 'text-rose-400 font-bold' : l.dias_atraso > 0 ? 'text-amber-400' : 'text-gray-500'}>{l.dias_atraso > 0 ? `${fmtN(l.dias_atraso)}d` : '—'}</span></td>
                   <td className="p-2 pr-4 text-xs">{l.reconhecido ? <span className="text-emerald-400">reconhecido</span> : <span className="text-amber-300">não reconhecido</span>}</td>
                 </tr>))}
-                {r && !linhas.length && <tr><td colSpan={11} className="p-6 text-center text-gray-500">Nada nesta fatia.</td></tr>}
+                {r && !linhas.length && <tr><td colSpan={13} className="p-6 text-center text-gray-500">Nada nesta fatia.</td></tr>}
               </tbody>
             </table>
           )}
           {t === 'pagamentos' && (
             <table className="w-full text-sm">
               <thead className="bg-ink-900/70 text-gray-400 uppercase text-xs sticky top-0"><tr>
-                <th className="text-left p-2 pl-4">Data</th><th className="text-left p-2">Fornecedor</th><th className="text-left p-2">Documento</th><th className="text-center p-2">Filial</th><th className="text-center p-2">Vencto</th><th className="text-right p-2">Valor</th><th className="text-right p-2">Atraso</th><th className="text-left p-2 pr-4">Histórico</th></tr></thead>
+                {th('Data', 'data', 'text-left p-2 pl-4')}{th('Fornecedor', 'fornecedor', 'text-left p-2')}{th('Documento', 'documento', 'text-left p-2')}{th('Filial', 'fil_id', 'text-center p-2')}
+                {th('Vencto', 'vencto', 'text-center p-2')}{th('Valor', 'valor', 'text-right p-2')}{th('Atraso', 'atraso', 'text-right p-2')}{th('Histórico', 'hist', 'text-left p-2 pr-4')}</tr></thead>
               <tbody>{linhas.map((l, i) => (
-                <tr key={i} className="border-t border-ink-700 hover:bg-ink-800/50 cursor-pointer" onClick={() => nav(`/pagamentos/fornecedor/${l.agn_id}`)}>
-                  <td className="p-2 pl-4 font-mono text-gray-300">{dBR(l.data)}</td><td className="p-2 text-gray-200">{l.fornecedor}</td><td className="p-2 font-mono text-gray-400">{l.documento}-{l.parcela}</td>
+                <tr key={i} className="border-t border-ink-700 hover:bg-ink-800/50 cursor-pointer" onClick={() => l.lancto ? setTitAberto(l.lancto) : nav(`/pagamentos/fornecedor/${l.agn_id}`)} title="abrir o título">
+                  <td className="p-2 pl-4 font-mono text-gray-300">{dBR(l.data)}</td>
+                  <td className="p-2 text-gray-200"><span className="hover:underline" onClick={e => { e.stopPropagation(); nav(`/pagamentos/fornecedor/${l.agn_id}`); }} title="abrir a ficha do fornecedor">{l.fornecedor}</span></td>
+                  <td className="p-2"><Doc l={l} /></td>
                   <td className="p-2 text-center font-mono text-gray-300">{l.fil_id}</td><td className="p-2 text-center font-mono text-gray-500">{dBR(l.vencto)}</td>
                   <td className="p-2 text-right font-mono text-gray-200">{fmt(l.valor)}</td>
                   <td className="p-2 text-right font-mono"><span className={l.atraso > 0 ? 'text-amber-400' : 'text-emerald-400'}>{l.atraso > 0 ? `+${l.atraso}d` : l.atraso < 0 ? `${l.atraso}d` : 'no dia'}</span></td>
@@ -93,7 +95,8 @@ export default function ModalAnalitico({ tipo, chave, onClose, titulo }) {
           {t === 'recebimento' && (
             <table className="w-full text-sm">
               <thead className="bg-ink-900/70 text-gray-400 uppercase text-xs sticky top-0"><tr>
-                <th className="text-left p-2 pl-4">Cliente</th><th className="text-left p-2">Documento</th><th className="text-center p-2">Tipo</th><th className="text-center p-2">Filial</th><th className="text-center p-2">Vencto</th><th className="text-right p-2 pr-4">Saldo</th></tr></thead>
+                {th('Cliente', 'cliente', 'text-left p-2 pl-4')}{th('Documento', 'documento', 'text-left p-2')}{th('Tipo', 'tipo', 'text-center p-2')}{th('Filial', 'fil_id', 'text-center p-2')}
+                {th('Vencto', 'vencto', 'text-center p-2')}{th('Saldo', 'saldo', 'text-right p-2 pr-4')}</tr></thead>
               <tbody>{linhas.map((l, i) => (
                 <tr key={i} className="border-t border-ink-700 hover:bg-ink-800/50 cursor-pointer" onClick={() => nav(`/credito/cliente/${l.agn_id}`)}>
                   <td className="p-2 pl-4 text-gray-200">{l.cliente}<span className="text-[10px] text-gray-500 font-mono ml-2">cód. {l.agn_id}</span></td><td className="p-2 font-mono text-gray-400">{l.documento}-{l.parcela}</td>
@@ -102,8 +105,9 @@ export default function ModalAnalitico({ tipo, chave, onClose, titulo }) {
             </table>
           )}
         </div>
-        <div className="px-4 py-2 border-t border-ink-700 text-[11px] text-gray-500">Clique numa linha para abrir a ficha. Esc fecha.</div>
+        <div className="px-4 py-2 border-t border-ink-700 text-[11px] text-gray-500">Clique na linha para abrir o título; no fornecedor para abrir a ficha; no título da coluna para ordenar. Esc fecha.</div>
       </div>
+      {titAberto && <ModalTitulo lancto={titAberto} onClose={() => setTitAberto(null)} />}
     </div>
   );
 }

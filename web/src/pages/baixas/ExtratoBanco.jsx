@@ -10,6 +10,7 @@ import { UploadCloud, FileCheck2, X, CheckCircle2, AlertTriangle, Link2, FilePlu
          ChevronLeft, ChevronRight, ChevronUp, ChevronDown, Landmark, Sparkles, Zap } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { api } from '../../api/client';
+import { casaBusca, termosBusca, textoBusca } from '../../utils/busca';
 import { lerExtratoCnab240 } from './cnab240';
 // [21/09/2026 - Alexandre Carvalho] botao "Baixar no Mega" (contas a pagar) + trilha do que foi baixado por aqui
 import BaixarNoMega, { BaixasFeitas, separarBaixaveis } from './BaixarNoMega';
@@ -272,9 +273,9 @@ function ModalLinhas({ titulo, inicial, linhas, onClose }) {
   const [aberta, setAberta] = useState(null);
 
   const vis0 = useMemo(() => {
-    const q = busca.trim().toLowerCase();
+    const q = termosBusca(busca);
     const arr = linhas.filter(l => (sit === 'todas' || l.situacao === sit) && (tipo === 'todos' || l.tipo === tipo) &&
-      (!q || l.historico.toLowerCase().includes(q) || String(l.valor).includes(q) || (l.mov?.contraparte || '').toLowerCase().includes(q) || l.sugestoes.some(s => s.nome.toLowerCase().includes(q) || s.doc.includes(q))));
+      casaBusca(textoBusca([l, SIT[l.situacao]?.l, TIPO[l.tipo]]), q));
     const ex = ORD[sort.k] || ORD.valor;
     return arr.sort((a, b) => { const va = ex(a), vb = ex(b); const r = va < vb ? -1 : va > vb ? 1 : 0; return sort.asc ? r : -r; });
   }, [linhas, sit, tipo, busca, sort]);

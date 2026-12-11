@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { api } from '../../api/client';
+import { casaBusca, termosBusca, textoBusca } from '../../utils/busca';
 
 const fmt   = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtK  = v => { const n = Number(v || 0), a = Math.abs(n);
@@ -390,10 +391,10 @@ function ModalAnalitico({ titulo, periodo, titulos, onClose }) {
   }, [titulos]);
 
   const linhas = useMemo(() => {
-    const q = busca.trim().toLowerCase();
+    const q = termosBusca(busca);
     const arr = titulos.filter(t =>
       (status === 'todos' || t.status === status) && (conta === 'todas' || t.conta_nome === conta) && (classe === 'todas' || t.classe === classe) &&
-      (!q || t.forn_nome.toLowerCase().includes(q) || String(t.forn_id).includes(q) || t.documento.toLowerCase().includes(q) || t.conta_nome.toLowerCase().includes(q) || t.historico.toLowerCase().includes(q) || t.cgc.includes(q)));
+      casaBusca(textoBusca([t, STATUS[t.status]?.l, t.grupo ? 'empresa do grupo' : '']), q));
     const ex = ORD[sort.k] || ORD.saldo;
     return arr.sort((a, b) => { const va = ex(a), vb = ex(b); const r = va < vb ? -1 : va > vb ? 1 : 0; return sort.asc ? r : -r; });
   }, [titulos, status, conta, classe, busca, sort]);

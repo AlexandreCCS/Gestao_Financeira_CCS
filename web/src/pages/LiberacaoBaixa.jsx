@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { api, getSession } from '../api/client';
+import { filtraBusca } from '../utils/busca';
 
 const fmt   = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN  = v => Number(v || 0).toLocaleString('pt-BR');
@@ -333,13 +334,8 @@ function AbaTitulos({ onContexto, refresh }) {
     if (sit === 'avencer')  arr = arr.filter(t => t.dias_atraso < 0);
     if (fil   !== 'todas')  arr = arr.filter(t => String(t.fil_id) === fil);
     if (forma !== 'todas')  arr = arr.filter(t => t.forma_receb === forma);
-    if (busca.trim()) {
-      const q = busca.toLowerCase();
-      arr = arr.filter(t =>
-        String(t.agn_id).includes(q) ||
-        (t.cliente   || '').toLowerCase().includes(q) ||
-        (t.documento || '').toLowerCase().includes(q));
-    }
+    // [11/12/2026] busca pelo que a tela mostra (data dd/mm/aaaa, valor 1.234,56, sem acento, varias palavras)
+    arr = filtraBusca(arr, busca, [x => x, x => `${x.documento ?? ''}${x.parcela ? '/' + x.parcela : ''}`]);
     const ex = SORTS[sort.k] || SORTS.prorrogado;
     arr = [...arr].sort((a, b) => {
       const va = ex(a), vb = ex(b);
@@ -677,14 +673,8 @@ function AbaHistorico({ refresh }) {
     if (filtro === 'ativas')     arr = arr.filter(l => l.status === 'A' && l.execucoes.length === 0);
     if (filtro === 'executadas') arr = arr.filter(l => l.execucoes.length > 0);
     if (filtro === 'canceladas') arr = arr.filter(l => l.status === 'C');
-    if (busca.trim()) {
-      const q = busca.toLowerCase();
-      arr = arr.filter(l =>
-        String(l.agn_id).includes(q) ||
-        (l.cliente   || '').toLowerCase().includes(q) ||
-        (l.documento || '').toLowerCase().includes(q) ||
-        (l.usu_liberou_nome || '').toLowerCase().includes(q));
-    }
+    // [11/12/2026] busca pelo que a tela mostra (data dd/mm/aaaa, valor 1.234,56, sem acento, varias palavras)
+    arr = filtraBusca(arr, busca, [x => x, x => `${x.documento ?? ''}${x.parcela ? '/' + x.parcela : ''}`]);
     return arr;
   }, [resp, filtro, busca]);
 

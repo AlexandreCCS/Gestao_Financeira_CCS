@@ -11,6 +11,7 @@ import {
   FilePlus2, Info, EyeOff, ShieldCheck, Clock3, Sparkles, X, RefreshCw
 } from 'lucide-react';
 import { api, getSession } from '../../api/client';
+import { casaBusca, termosBusca, textoBusca } from '../../utils/busca';
 import { podeVerModulo } from '../../modulos';
 
 const fmt    = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -187,13 +188,13 @@ export default function BaixarConciliar() {
   useEffect(() => { carregar(); }, [conta, tipo, ini, fim]);
 
   const bloqueado = item => (item.titulos || []).some(t => (t.pedido && t.pedido.status === 'P') || t.bloqueio);
-  const q = busca.trim().toLowerCase();
+  const q = useMemo(() => termosBusca(busca), [busca]); // [11/12/2026] data dd/mm/aaaa, valor 1.234,56, sem acento, varias palavras
   // [28/10/2026] item de conciliacao nivel 3 (possivel lancamento) tambem pode ir para a busca: D = pagar, C = receber
   const tipoTit = i => ['P', 'R'].includes(i.tipo) ? i.tipo : (i.linhas?.[0]?.natureza === 'C' ? 'R' : 'P');
   // [23/11/2026] conta de loja: a entrada nunca baixa titulo (a baixa automatica do varejo ja baixou), entao sem "Buscar no contas a receber"
   const buscavel = i => !i.loja && (['P', 'R'].includes(i.tipo) || (i.situacao === 'conciliar' && i.nivel === 3));
   const itens = useMemo(() => (dados?.itens || []).map(i => lanc[i.id] ? { ...i, tipo: 'L', situacao: 'pronto', confianca: 'manual', titulos: [], candidatos: [], movs: [], motivo: LANC[lanc[i.id].tipo] }
-    : manual[i.id]?.length ? { ...i, tipo: tipoTit(i), situacao: 'pronto', confianca: 'manual', titulos: manual[i.id], candidatos: [], motivo: 'Títulos escolhidos na busca' } : i).filter(i => !q || JSON.stringify([i.linhas, i.titulos?.map(t => [t.agn_nome, t.doc])]).toLowerCase().includes(q)), [dados, q, manual, lanc]);
+    : manual[i.id]?.length ? { ...i, tipo: tipoTit(i), situacao: 'pronto', confianca: 'manual', titulos: manual[i.id], candidatos: [], motivo: 'Títulos escolhidos na busca' } : i).filter(i => casaBusca(textoBusca([i.linhas, i.titulos?.map(t => [t.agn_nome, t.doc, t.valor, t.vencto])]), q)), [dados, q, manual, lanc]);
   const por = s => itens.filter(i => i.situacao === s);
   const prontos = por('pronto'), decidir = por('decidir'), reais = por('real'), lotes = por('lote'), conciliar = por('conciliar');
   // [03/11/2026] cheque recebido devolvido (CHRD) tem secao propria e aberta: dentro de Informativos (fechada) parecia ter sumido

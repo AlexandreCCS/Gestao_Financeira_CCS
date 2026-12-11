@@ -6,6 +6,7 @@ import { useNavigate } from 'react-router-dom';
 import { FileSpreadsheet, Search, Gauge, AlertTriangle, TrendingDown, SlidersHorizontal } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { api, getSession } from '../../api/client';
+import { filtraBusca } from '../../utils/busca';
 
 const fmt   = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtN  = v => Number(v || 0).toLocaleString('pt-BR');
@@ -65,10 +66,8 @@ export default function CarteiraCredito() {
     let arr = resp.clientes;
     if (!incluirIsentos) arr = arr.filter(c => !c.isento);
     if (classe !== 'todas') arr = arr.filter(c => c.classe === classe);
-    if (busca.trim()) {
-      const q = busca.toLowerCase();
-      arr = arr.filter(c => String(c.agn_id).includes(q) || (c.cliente || '').toLowerCase().includes(q));
-    }
+    // [11/12/2026] busca pelo que a tela mostra (data dd/mm/aaaa, valor 1.234,56, sem acento, varias palavras)
+    arr = filtraBusca(arr, busca, [x => x, x => `${x.documento ?? ''}${x.parcela ? '/' + x.parcela : ''}`]);
     return arr;
   }, [resp, incluirIsentos, classe, busca]);
 

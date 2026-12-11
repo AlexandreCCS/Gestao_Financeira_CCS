@@ -7,6 +7,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Upload, CheckCircle2, AlertTriangle, XCircle, Loader2, ChevronDown, ChevronRight, Sun, Moon, History, X, Store, Info, FileSpreadsheet, CreditCard } from 'lucide-react';
 import { api } from '../../api/client';
+import { casaBusca as casaBuscaU, termosBusca, textoBusca } from '../../utils/busca';
 import { lerArquivoRede } from './rede';
 
 const fmt = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -499,8 +500,9 @@ function DepositosItau({ filiais, filialInicial, tick }) {
   const escolher = (nsu, id) => { const esc = { ...escolhas, [nsu]: id }; if (!id) delete esc[nsu]; setEscolhas(esc); carregar(fil, esc); };
   const R = dados?.resumo || {};
   const n = k => R[k]?.depositos || 0, v = k => R[k]?.valor || 0;
-  const t = busca.trim().toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
-  const casaBusca = d => !t || JSON.stringify([d.bandeira, d.data, d.extrato?.historico, d.rede?.valor, d.extrato?.valor, d.parcelas.map(p => [p.nsu, p.bruto, p.liquido, p.obs, p.mega?.docs, p.titulo?.doc, p.titulo?.nome])]).toUpperCase().normalize('NFD').replace(/[̀-ͯ]/g, '').includes(t);
+  // [11/12/2026] busca como aparece na tela: data dd/mm/aaaa, valor 1.234,56, sem acento, varias palavras
+  const termos = termosBusca(busca);
+  const casaBusca = d => casaBuscaU(textoBusca([d.bandeira, d.data, d.modalidade, d.extrato?.historico, d.rede?.valor, d.extrato?.valor, d.parcelas.map(p => [p.nsu, p.bruto, p.liquido, p.obs, p.mega?.docs, p.titulo?.doc, p.titulo?.nome])]), termos);
   const deps = (dados?.depositos || []).filter(d => (!mod || d.modalidade === mod) && casaBusca(d));
   const selecionados = deps.filter(d => sel[d.chave] && podeSel(d));
   const valorSel = d => { const ex = excl[d.chave] || {}; const comp = !Object.keys(ex).some(k => ex[k]); return d.situacao === 'PRONTO' && comp ? d.extrato.valor : (d.baixas || []).filter(b => !ex[b.nsu]).reduce((s, b) => s + b.valor, 0); };

@@ -8,6 +8,8 @@ import { Wallet, Users, Gauge, Clock, CalendarClock, Building2, ListChecks, Acti
 import { api } from '../../api/client';
 import { CLASSE_COR } from '../credito/CarteiraCredito.jsx';
 import ModalAnalitico, { ResumoExecutivo } from './ModalAnalitico.jsx';
+import FiltroBI, { useFiltroBI } from './FiltroBI.jsx';
+import { useOrdena } from './ordena.jsx';
 
 const fmt  = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtK = v => Number(v || 0).toLocaleString('pt-BR', { notation: 'compact', maximumFractionDigits: 1 });
@@ -33,19 +35,24 @@ export default function PainelPagamentos() {
   const [erro, setErro] = useState('');
   const [modal, setModal] = useState(null);   // { tipo, chave }
   const abre = (tipo, chave) => setModal({ tipo, chave });
+  // [11/12/2026 macmini] filtros do BI (Geral/PRO/Fiscal, empresas, grupo, periodo) - tudo ao vivo
+  const filtro = useFiltroBI();
+  const ordFil = useOrdena(p?.por_filial, { d1_30: x => x.aging.d1_30, d31_60: x => x.aging.d31_60, d61_90: x => x.aging.d61_90, d90p: x => x.aging.d90p });
+  const ordTop = useOrdena(p?.top_credores);
 
   useEffect(() => {
     setBusy(true); setErro('');
-    api.pagPainel().then(setP).catch(e => setErro(e.message || 'Erro ao carregar o painel')).finally(() => setBusy(false));
-  }, []);
+    api.pagPainel(filtro.qs).then(setP).catch(e => setErro(e.message || 'Erro ao carregar o painel')).finally(() => setBusy(false));
+  }, [filtro.qs]);
 
   const avMax = useMemo(() => p?.aging_avencer ? Math.max(1, ...Object.values(p.aging_avencer)) : 1, [p]);
   const agMax = useMemo(() => p ? Math.max(1, p.aging.d1_30, p.aging.d31_60, p.aging.d61_90, p.aging.d91_180, p.aging.d180p) : 1, [p]);
   const semMax = useMemo(() => p ? Math.max(1, ...p.forecast.semanas.map(s => s.vl)) : 1, [p]);
   const mesMax = useMemo(() => p ? Math.max(1, ...p.pagamentos_mes.map(m => m.vl)) : 1, [p]);
 
-  if (busy) return <div className="p-6 text-gray-400 text-sm">Carregando painel executivo...</div>;
-  if (erro) return <div className="p-6"><div className="bg-red-900/40 text-red-200 text-sm rounded p-3">{erro}</div></div>;
+  const barra = <FiltroBI filtro={filtro} nota="Saldos: títulos em aberto hoje (com período, só os que vencem/foram emitidos no intervalo). Pagamentos: data do pagamento (sem período, 12 meses). A evolução diária vem da fotografia e não muda com Geral/PRO/Fiscal, empresa nem período." />;
+  if (busy && !p) return <div className="p-6 space-y-4 max-w-6xl mx-auto">{barra}<div className="text-gray-400 text-sm">Carregando painel executivo...</div></div>;
+  if (erro) return <div className="p-6 space-y-4 max-w-6xl mx-auto">{barra}<div className="bg-red-900/40 text-red-200 text-sm rounded p-3">{erro}</div></div>;
   if (!p) return null;
 
   const k = p.kpi, cx = p.caixa;
@@ -60,14 +67,16 @@ export default function PainelPagamentos() {
           <Activity size={20} /> Inteligência de Pagamentos · Painel Executivo
         </h1>
         <p className="text-sm text-gray-400">
-          Contas a pagar <b>real</b>: fornecedores terceiros com título reconhecido. Títulos não reconhecidos e
-          empresas do grupo aparecem separados, nunca somados. Previsões de pedido de compra (PREVPDC) não entram.
-          Vencimento em fim de semana ou feriado conta a partir do próximo dia útil. Fotografia de {p.snap_dt ? p.snap_dt.split('-').reverse().join('/') : '—'}.
+          Contas a pagar <b>real</b>: fornecedores com título reconhecido, ao vivo. Folha de pagamento e previsões de pedido de compra (PREVPDC)
+          não entram. <b>Fiscal</b> = título de nota de entrada no Mega (NF-e, CT-e, NFS-e); <b>PRO</b> = recibo, despesa sem nota, adiantamento, guia.
+          Vencimento em fim de semana ou feriado conta a partir do próximo dia útil.
         </p>
        </div>
        <button className="btn-ghost" onClick={() => nav('/pagamentos/ajuda')} title="Como funciona o score de fornecedor">? Ajuda</button>
       </div>
 
+      {barra}
+      {busy && <div className="text-xs text-gray-500">Atualizando…</div>}
       <ResumoExecutivo paragrafos={p.resumo} />
 
       {/* KPIs */}
@@ -79,29 +88,38 @@ export default function PainelPagamentos() {
         <Kpi icon={<CalendarClock size={15} />} label="A vencer 30 dias" value={fmtK(k.av30)}
              sub={`total a vencer ${fmtK(k.vl_avencer)} · ${fmtK(k.av60)} em 31–60 · ${fmtK(k.av90)} em 61–90`} color="prim" onClick={() => abre('av30')} />
         <Kpi icon={<Users size={15} />} label="Fornecedores" value={fmtN(k.qt_fornecedores)}
-             sub={`${fmtN(k.qt_com_vencido)} com vencido · ${fmtN(k.qt_prorrogados)} títulos prorrogados`} color="acc" onClick={() => nav('/pagamentos/carteira')} />
-        <Kpi icon={<Clock size={15} />} label="Pago no prazo (12 m)" value={`${k.pct_prazo_12m}%`}
+             sub={`${fmtN(k.qt_com_vencido)} com vencido · ${fmtN(k.qt_prorrogados)} títulos prorrogados`} color="acc" onClick={() => nav(`/pagamentos/carteira${filtro.qs ? '?' + filtro.qs : ''}`)} />
+        <Kpi icon={<Clock size={15} />} label={filtro.f.de || filtro.f.ate ? 'Pago no prazo (período)' : 'Pago no prazo (12 m)'} value={`${k.pct_prazo_12m}%`}
              sub={`${fmtK(k.pago_12m)} pagos · atraso médio ${fmtN(k.atraso_medio_12m)}d`} color={k.pct_prazo_12m >= 85 ? 'prim' : 'rose'}
              onClick={() => abre('mes', p.pagamentos_mes[p.pagamentos_mes.length - 1]?.mes)} />
         <Kpi icon={<Gauge size={15} />} label="Score médio" value={fmtN(k.score_medio)}
              sub="0–1000 · maior = mais atenção · A ≥ 450" color="acc" onClick={() => nav('/pagamentos/ajuda')} />
       </div>
 
-      {/* Fora do real: nao reconhecidos + grupo */}
-      <div className="grid md:grid-cols-2 gap-5">
+      {/* [11/12/2026] Fiscal x PRO (resposta da Quality: PRO = recibo, Fiscal = com documento na SEFAZ) + nao reconhecidos + grupo */}
+      <div className="grid md:grid-cols-3 gap-5">
+        <div className="card p-4 border-l-4 border-indigo-500">
+          <div className="text-sm font-semibold text-indigo-300 mb-2">Fiscal × PRO (real em aberto)</div>
+          <div className="grid grid-cols-2 gap-2">
+            <div className="bg-ink-900 rounded p-2 cursor-pointer hover:bg-ink-700/60" onClick={() => abre('fiscal')} title="ver os títulos com nota">
+              <div className="text-[11px] text-gray-500">Fiscal (com nota)</div><div className="text-lg font-bold font-mono text-sky-200">{fmtK(p.fiscal.fiscal.vl)}</div>
+              <div className="text-[11px] text-gray-400 hover:underline" onClick={e => { e.stopPropagation(); abre('fiscal_venc'); }}>{fmtK(p.fiscal.fiscal.venc)} vencido</div></div>
+            <div className="bg-ink-900 rounded p-2 cursor-pointer hover:bg-ink-700/60" onClick={() => abre('pro')} title="ver os títulos sem nota">
+              <div className="text-[11px] text-gray-500">PRO (recibo / sem nota)</div><div className="text-lg font-bold font-mono text-gray-200">{fmtK(p.fiscal.pro.vl)}</div>
+              <div className="text-[11px] text-gray-400 hover:underline" onClick={e => { e.stopPropagation(); abre('pro_venc'); }}>{fmtK(p.fiscal.pro.venc)} vencido</div></div>
+          </div>
+        </div>
         <div className="card p-4 border-l-4 border-amber-500 cursor-pointer hover:bg-ink-700/40" onClick={() => abre('nr')} title="ver os títulos">
           <div className="text-sm font-semibold text-amber-300 mb-1">Títulos não reconhecidos (fora do real)</div>
           <div className="text-2xl font-bold font-mono text-amber-200">{fmt(k.vl_nr)}</div>
-          <div className="text-xs text-gray-400 mt-1">
-            {fmtN(k.qt_nr)} título(s) de terceiros sem documento reconhecido; {fmt(k.venc_nr)} já vencidos.
-            Previsões de pedido de compra (PREVPDC) não entram aqui nem em nenhum outro número do painel.
-          </div>
+          <div className="text-xs text-gray-400 mt-1">{fmtN(k.qt_nr)} título(s) sem reconhecimento no Mega; {fmt(k.venc_nr)} já vencidos.</div>
         </div>
         <div className="card p-4 border-l-4 border-sky-500 cursor-pointer hover:bg-ink-700/40" onClick={() => abre('grupo')} title="ver os títulos">
-          <div className="text-sm font-semibold text-sky-300 mb-1">Empresas do grupo (fora das médias)</div>
+          <div className="text-sm font-semibold text-sky-300 mb-1">Empresas do grupo {p.grupo.incluido ? '(incluídas nos números)' : '(fora dos números)'}</div>
           <div className="text-2xl font-bold font-mono text-sky-200">{fmt(p.grupo.vl_total)}</div>
           <div className="text-xs text-gray-400 mt-1">
             {fmtN(p.grupo.qt)} empresa(s) da lista interna · {fmt(p.grupo.vl_vencido)} vencido · {fmt(p.grupo.vl_nr)} não reconhecido.
+            {!p.grupo.incluido && ' Marque "considerar empresas do grupo" para somar.'}
           </div>
         </div>
       </div>
@@ -166,7 +184,7 @@ export default function PainelPagamentos() {
           </div>
           <div className="space-y-1">
             {['A','B','C','D','E'].map(c => (
-              <div key={c} className="flex items-center gap-2 text-xs cursor-pointer hover:bg-ink-700/40 rounded px-1" onClick={() => nav(`/pagamentos/carteira?classe=${c}`)} title="ver os fornecedores da classe">
+              <div key={c} className="flex items-center gap-2 text-xs cursor-pointer hover:bg-ink-700/40 rounded px-1" onClick={() => nav(`/pagamentos/carteira?classe=${c}${filtro.qs ? '&' + filtro.qs : ''}`)} title="ver os fornecedores da classe">
                 <span className={`w-6 text-center rounded font-bold ${CLASSE_COR[c] || 'bg-ink-700 text-gray-400'}`}>{c}</span>
                 <span className="text-gray-300">{fmtN(p.por_classe[c]?.qt || 0)} fornecedor(es)</span>
                 <span className="text-gray-500 ml-auto font-mono">{fmt(p.por_classe[c]?.vl_vencido || 0)} vencido</span>
@@ -180,7 +198,7 @@ export default function PainelPagamentos() {
       {/* Evolucao */}
       <div className="card p-4">
         <div className="flex items-center justify-between mb-2">
-          <div className="text-sm font-semibold text-prim-400">Evolução do contas a pagar real</div>
+          <div className="text-sm font-semibold text-prim-400">Evolução do contas a pagar real <span className="text-[11px] text-gray-500 font-normal">(fotografia diária: sem folha{p.grupo.incluido ? ', com grupo' : ''}; não segue Geral/PRO/Fiscal, empresa nem período)</span></div>
           <div className="text-xs text-gray-500">{p.evolucao.length} dia(s) de histórico</div>
         </div>
         <div className="grid md:grid-cols-2 gap-4">
@@ -205,7 +223,7 @@ export default function PainelPagamentos() {
           </div>
         </div>
         <div className="card p-4">
-          <div className="text-sm font-semibold text-prim-400 mb-3">Pagamentos realizados por mês (12 meses)</div>
+          <div className="text-sm font-semibold text-prim-400 mb-3">Pagamentos realizados por mês ({filtro.f.de || filtro.f.ate ? 'período' : '12 meses'})</div>
           <div className="space-y-1.5">
             {p.pagamentos_mes.map(m => (
               <div key={m.mes} className="flex items-center gap-2 text-xs cursor-pointer hover:bg-ink-700/40 rounded px-1" onClick={() => abre('mes', m.mes)} title="ver os pagamentos">
@@ -229,15 +247,15 @@ export default function PainelPagamentos() {
           <table className="w-full text-sm">
             <thead className="bg-ink-900/70 text-gray-400 uppercase text-xs sticky top-0">
               <tr>
-                <th className="text-left p-2 pl-4">Filial</th><th className="text-right p-2">Fornec.</th>
-                <th className="text-right p-2">Real em aberto</th><th className="text-right p-2">A vencer</th><th className="text-right p-2">Vencido</th>
-                <th className="text-center p-2 w-[160px]">% vencido</th>
-                <th className="text-right p-2" title="vencido há 1 a 30 dias">1-30</th><th className="text-right p-2">31-60</th><th className="text-right p-2">61-90</th><th className="text-right p-2">90+</th>
-                <th className="text-right p-2 pr-4">Não reconh.</th>
+                {ordFil.th('Filial', 'fil_id', 'text-left p-2 pl-4')}{ordFil.th('Fornec.', 'qt_fornecedores', 'text-right p-2')}
+                {ordFil.th('Real em aberto', 'vl_total', 'text-right p-2')}{ordFil.th('A vencer', 'vl_avencer', 'text-right p-2')}{ordFil.th('Vencido', 'vl_vencido', 'text-right p-2')}
+                {ordFil.th('% vencido', 'pct_vencido', 'text-center p-2 w-[160px]')}
+                {ordFil.th('1-30', 'd1_30', 'text-right p-2', 'vencido há 1 a 30 dias')}{ordFil.th('31-60', 'd31_60', 'text-right p-2')}{ordFil.th('61-90', 'd61_90', 'text-right p-2')}{ordFil.th('90+', 'd90p', 'text-right p-2')}
+                {ordFil.th('Não reconh.', 'vl_nr', 'text-right p-2 pr-4')}
               </tr>
             </thead>
             <tbody>
-              {p.por_filial.map(f => (
+              {ordFil.ordenadas.map(f => (
                 <tr key={f.fil_id} className="border-t border-ink-700 hover:bg-ink-800/40 cursor-pointer" onClick={() => abre('filial', f.fil_id)} title="ver os títulos da filial">
                   <td className="p-2 pl-4 font-mono text-gray-200">{f.fil_id}</td>
                   <td className="p-2 text-right font-mono text-gray-300">{fmtN(f.qt_fornecedores)}</td>
@@ -272,12 +290,12 @@ export default function PainelPagamentos() {
         </div>
         <table className="w-full text-sm">
           <thead className="bg-ink-900/70 text-gray-400 uppercase text-xs"><tr>
-            <th className="text-left p-2 pl-4">#</th><th className="text-left p-2">Fornecedor</th><th className="text-center p-2">Classe · score</th>
-            <th className="text-right p-2" title="dias do título vencido mais antigo">Maior atraso</th>
-            <th className="text-right p-2" title="quanto vence nos próximos 30 dias (ainda não venceu)">A vencer em 30 dias</th>
-            <th className="text-right p-2 pr-4">Vencido</th></tr></thead>
+            <th className="text-left p-2 pl-4">#</th>{ordTop.th('Fornecedor', 'fornecedor', 'text-left p-2')}{ordTop.th('Classe · score', 'score', 'text-center p-2')}
+            {ordTop.th('Maior atraso', 'maior_atraso', 'text-right p-2', 'dias do título vencido mais antigo')}
+            {ordTop.th('A vencer em 30 dias', 'av30', 'text-right p-2', 'quanto vence nos próximos 30 dias (ainda não venceu)')}
+            {ordTop.th('Vencido', 'vl_vencido', 'text-right p-2 pr-4')}</tr></thead>
           <tbody>
-            {p.top_credores.map((d, i) => (
+            {ordTop.ordenadas.map((d, i) => (
               <tr key={d.agn_id} className="border-t border-ink-700 hover:bg-ink-800/40 cursor-pointer" onClick={() => nav(`/pagamentos/fornecedor/${d.agn_id}`)}>
                 <td className="p-2 pl-4 text-gray-600 font-mono w-8">{i + 1}</td>
                 <td className="p-2"><div className="text-gray-200">{d.fornecedor}</div><div className="text-xs text-gray-500 font-mono">cód. {d.agn_id}</div></td>
@@ -290,7 +308,7 @@ export default function PainelPagamentos() {
           </tbody>
         </table>
       </div>
-      {modal && <ModalAnalitico tipo={modal.tipo} chave={modal.chave} onClose={() => setModal(null)} />}
+      {modal && <ModalAnalitico tipo={modal.tipo} chave={modal.chave} qs={filtro.qs} onClose={() => setModal(null)} />}
     </div>
   );
 }

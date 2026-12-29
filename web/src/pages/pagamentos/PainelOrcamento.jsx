@@ -76,7 +76,7 @@ export default function PainelOrcamento() {
 
       <div className="card p-3 flex flex-wrap items-center gap-3 text-xs">
         {/* [29/12/2026] so orcamentos com movimento (o "Orçamento 2027" existe no Mega mas esta vazio); com um so, vira rotulo */}
-        {(() => { const ativos = (r?.orcamentos || []).filter(o => o.qt_pedidos > 0); if (ativos.length <= 1) return <span className="bg-ink-800 text-gray-300 rounded px-3 py-1" title="Orçamento cadastrado no Mega com movimento">{ativos[0]?.nome || 'Orçamento 2026'}</span>;
+        {(() => { const ativos = (r?.orcamentos || []).filter(o => o.qt_pedidos > 0); if (ativos.length <= 1) return <span className="bg-ink-800 text-gray-300 rounded px-3 py-1" title={`No Mega: ${ativos[0]?.nome || 'Orçamento 2026'} (${ativos[0]?.ini ? ativos[0].ini.slice(0, 4) : '2026'} a ${ativos[0]?.fim ? ativos[0].fim.slice(0, 4) : '2027'})`}>Orçamento</span>;
           return <select className="bg-ink-800 text-gray-300 rounded px-2 py-1" value={orc} onChange={e => setOrc(Number(e.target.value))} title="Orçamento cadastrado no Mega">{ativos.map(o => <option key={o.cod} value={o.cod}>{o.nome}</option>)}</select>; })()}
         <SeletorPeriodos periodos={periodos} sel={persSel} onChange={setPers} rotulo={rotuloPer} />
         <SeletorFiliais sel={fil} onChange={setFil} />

@@ -3,7 +3,7 @@
 // Duas visoes do desenho da Quality: DETALHADO (Data | NF | Pedido | Cliente | Valor | Impostos) e POR CARGA (Data | Carga | Valor | Frete |
 // Impostos do frete | Descarrego...). Fontes e regras em api/src/routes/biFechamento.js (rota /bi/fatdiario).
 import React, { useEffect, useMemo, useState } from 'react';
-import { Truck, FileText, FileSpreadsheet, RefreshCw, Search, X, CalendarDays } from 'lucide-react';
+import { Truck, FileText, FileSpreadsheet, RefreshCw, Search, X, CalendarDays, Wallet } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { api } from '../../api/client';
 import { SeletorFiliais, rotuloFiliais, useFiliais, btnSeg } from '../pagamentos/FiltroBI.jsx';
@@ -43,7 +43,8 @@ export default function FaturamentoDiario() {
 
   const notasF = useMemo(() => (r ? filtraBusca(r.notas, busca, ['nf', 'pedido', 'cliente', 'cli_id', 'fil_id', 'romaneio', 'uf', 'municipio']) : []), [r, busca]);
   const cargasF = useMemo(() => (r ? filtraBusca(r.cargas, busca, ['rom', 'descricao', 'motorista', 'placa', 'transportadora', 'fil_id', 'tipo']) : []), [r, busca]);
-  const ordN = useOrdena(notasF); const ordC = useOrdena(cargasF); const ordD = useOrdena(r?.dias || []);
+  const solF = useMemo(() => (r ? filtraBusca(r.solfins || [], busca, ['id', 'favorecido', 'classe_descr', 'classe', 'doc_interno', 'justificativa', 'fil_id', 'solicitante', 'status_descr']) : []), [r, busca]);
+  const ordN = useOrdena(notasF); const ordC = useOrdena(cargasF); const ordD = useOrdena(r?.dias || []); const ordS = useOrdena(solF);
   const t = r?.totais;
 
   function exportXlsx() {
@@ -57,7 +58,9 @@ export default function FaturamentoDiario() {
       XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ordC.ordenadas.map(c => ({ 'Data de saída': dBR(c.data), 'Data de expedição': dBR(c.dt_expedicao), Carga: c.rom, Filial: c.fil_id, Descrição: c.descricao, Situação: c.situacao, Clientes: c.clientes, Notas: c.qt_notas,
         'Valor da carga (R$)': c.vl_total, 'Valor das notas (R$)': c.vl_notas, 'Impostos das notas': c.imp_notas, 'Frete lançado': c.frete_lancado, 'Frete aprovado': c.frete_aprovado ?? '', 'Frete tabela': c.frete_tabela, 'Vale-combustível': c.vale, 'Frete líquido': c.liquido, 'Situação do frete': FRT[c.frt_status] || c.frt_status || '', 'Pago por': c.pagador, 'Título': c.tit_status || '',
         Descarrego: c.descarga, Diária: c.diaria, Pedágio: c.pedagio, Combustível: c.comb, Outros: c.outros, 'Despesas (R$)': c.despesas, 'ICMS do frete (DAE)': c.icms_frete, 'Guias DAE': c.qt_dae, 'Custo logístico (R$)': c.custo_total,
-        Motorista: c.motorista, Placa: c.placa, Tipo: c.tipo, Transportadora: c.transportadora, Km: c.km, 'Peso (kg)': c.peso, 'MDF-e': c.mdfe }))), 'Por carga');
+        'Solic. financeiras (R$)': c.solfin, Motorista: c.motorista, Placa: c.placa, Tipo: c.tipo, Transportadora: c.transportadora, Km: c.km, 'Peso (kg)': c.peso, 'MDF-e': c.mdfe }))), 'Por carga');
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ordS.ordenadas.map(s => ({ 'Data de pagamento': dBR(s.data), Inclusão: dBR(s.inclusao), ID: s.id, Filial: s.fil_id, Classe: s.classe, 'Descrição da classe': s.classe_descr, 'Centro de custo': s.ccusto ?? '', Favorecido: s.favorecido,
+        'Valor (R$)': s.valor, Vale: s.vale, Situação: s.status_descr, Tipo: s.modalidade, 'Documento interno': s.doc_interno, Carga: s.romaneio ?? '', 'Título': s.titulo ?? '', Forma: s.forma, Solicitante: s.solicitante, Justificativa: s.justificativa }))), 'Despesas SolFin');
       XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Período', `${dBR(ini)} a ${dBR(fim)}`], ['Empresas', rotuloFiliais(fil, filiais)], ['Gerado em', new Date().toLocaleString('pt-BR')]]), 'Filtro');
     }
     XLSX.writeFile(wb, `faturamento-diario-${ini}-a-${fim}.xlsx`);
@@ -102,7 +105,7 @@ export default function FaturamentoDiario() {
             <Tot l="Valor das cargas" v={fmtK(t.vl_carga)} sub={`${fmtN(t.notas_com_carga)} notas ligadas`} cls="text-sky-300" />
             <Tot l="Frete" v={fmtK(t.frete)} sub={`${t.pct_frete != null ? `${t.pct_frete}% da carga · ` : ''}líquido ${fmtK(t.liquido)}`} cls="text-amber-300" />
             <Tot l="ICMS do frete" v={fmtK(t.icms_frete)} sub={`${fmtN(t.qt_dae)} guias DAE-10`} cls="text-amber-300" />
-            <Tot l="Despesas do romaneio" v={fmtK(t.despesas)} sub="descarrego, diária, pedágio, outros" cls="text-amber-300" />
+            <Tot l="Despesas" v={fmtK(t.solfin)} sub={`${fmtN(t.solfin_qt)} solic. financeiras · ${fmtK(t.despesas)} ligadas às cargas`} cls="text-amber-300" />
           </div>
 
           <div className="card overflow-hidden">
@@ -112,20 +115,20 @@ export default function FaturamentoDiario() {
                 <thead className="bg-ink-900/70 text-gray-400 uppercase text-[10px] sticky top-0"><tr>
                   {ordD.th('Dia', 'data', 'text-left p-2 pl-3')}{ordD.th('Notas', 'notas', 'text-right p-2')}{ordD.th('Faturado', 'vl_total', 'text-right p-2')}{ordD.th('Impostos', 'impostos', 'text-right p-2', 'ICMS + ST + IPI + PIS/COFINS + FCP/DIFAL destacados nas notas')}
                   {ordD.th('Cargas', 'cargas', 'text-right p-2')}{ordD.th('Valor das cargas', 'vl_carga', 'text-right p-2')}{ordD.th('Frete', 'frete', 'text-right p-2')}{ordD.th('Vale', 'vale', 'text-right p-2')}{ordD.th('Frete líquido', 'liquido', 'text-right p-2')}
-                  {ordD.th('Despesas', 'despesas', 'text-right p-2')}{ordD.th('ICMS frete', 'icms_frete', 'text-right p-2')}{ordD.th('Custo logístico', 'custo_total', 'text-right p-2 pr-3', 'frete + despesas + ICMS do frete')}</tr></thead>
+                  {ordD.th('Desp. carga', 'despesas', 'text-right p-2', 'descarrego, diária, pedágio e outros do romaneio + solicitações financeiras com o número do romaneio')}{ordD.th('ICMS frete', 'icms_frete', 'text-right p-2')}{ordD.th('Custo logístico', 'custo_total', 'text-right p-2', 'frete + despesas da carga + ICMS do frete')}{ordD.th('Solic. financ.', 'solfin', 'text-right p-2 pr-3', 'solicitações financeiras do portal pagas/aprovadas no dia (todas as classes)')}</tr></thead>
                 <tbody>{ordD.ordenadas.map(d => (
                   <tr key={d.data} className="border-t border-ink-700 hover:bg-ink-800/40">
                     <td className="p-2 pl-3 font-mono text-gray-200">{dBR(d.data)} <span className="text-gray-500">{diaSem(d.data)}</span></td><td className="p-2 text-right font-mono text-gray-300">{fmtN(d.notas)}</td>
                     <td className="p-2 text-right font-mono text-emerald-300">{fmtV(d.vl_total)}</td><td className="p-2 text-right font-mono text-rose-300">{fmtV(d.impostos)}</td>
                     <td className="p-2 text-right font-mono text-gray-300">{fmtN(d.cargas)}</td><td className="p-2 text-right font-mono text-sky-300">{fmtV(d.vl_carga)}</td>
                     <td className="p-2 text-right font-mono text-amber-300">{fmtV(d.frete)}</td><td className="p-2 text-right font-mono text-gray-400">{d.vale ? fmtV(d.vale) : '—'}</td><td className="p-2 text-right font-mono text-amber-200">{fmtV(d.liquido)}</td>
-                    <td className="p-2 text-right font-mono text-gray-300">{d.despesas ? fmtV(d.despesas) : '—'}</td><td className="p-2 text-right font-mono text-gray-300">{d.icms_frete ? fmtV(d.icms_frete) : '—'}</td><td className="p-2 pr-3 text-right font-mono text-gray-100 font-semibold">{fmtV(d.custo_total)}</td>
+                    <td className="p-2 text-right font-mono text-gray-300">{d.despesas ? fmtV(d.despesas) : '—'}</td><td className="p-2 text-right font-mono text-gray-300">{d.icms_frete ? fmtV(d.icms_frete) : '—'}</td><td className="p-2 text-right font-mono text-gray-100 font-semibold">{fmtV(d.custo_total)}</td><td className="p-2 pr-3 text-right font-mono text-amber-300">{d.solfin ? fmtV(d.solfin) : '—'}</td>
                   </tr>))}
-                  {!r.dias.length && <tr><td colSpan={12} className="p-6 text-center text-gray-500">Nada no período.</td></tr>}</tbody>
+                  {!r.dias.length && <tr><td colSpan={13} className="p-6 text-center text-gray-500">Nada no período.</td></tr>}</tbody>
                 <tfoot className="bg-ink-900/70 text-xs font-semibold sticky bottom-0"><tr className="border-t border-ink-600">
                   <td className="p-2 pl-3">TOTAL</td><td className="p-2 text-right font-mono">{fmtN(t.notas)}</td><td className="p-2 text-right font-mono text-emerald-300">{fmtV(t.vl_total)}</td><td className="p-2 text-right font-mono text-rose-300">{fmtV(t.impostos)}</td>
                   <td className="p-2 text-right font-mono">{fmtN(t.cargas)}</td><td className="p-2 text-right font-mono text-sky-300">{fmtV(t.vl_carga)}</td><td className="p-2 text-right font-mono text-amber-300">{fmtV(t.frete)}</td><td className="p-2 text-right font-mono">{fmtV(t.vale)}</td><td className="p-2 text-right font-mono text-amber-200">{fmtV(t.liquido)}</td>
-                  <td className="p-2 text-right font-mono">{fmtV(t.despesas)}</td><td className="p-2 text-right font-mono">{fmtV(t.icms_frete)}</td><td className="p-2 pr-3 text-right font-mono">{fmtV(t.custo_total)}</td></tr></tfoot>
+                  <td className="p-2 text-right font-mono">{fmtV(t.despesas)}</td><td className="p-2 text-right font-mono">{fmtV(t.icms_frete)}</td><td className="p-2 text-right font-mono">{fmtV(t.custo_total)}</td><td className="p-2 pr-3 text-right font-mono text-amber-300">{fmtV(t.solfin)}</td></tr></tfoot>
               </table>
             </div>
           </div>
@@ -137,9 +140,10 @@ export default function FaturamentoDiario() {
           <div className="flex gap-1">
             <button className={btnSeg(aba === 'notas')} onClick={() => setAba('notas')}><FileText size={13} className="inline mr-1" />Detalhado (notas){r ? ` · ${fmtN(notasF.length)}` : ''}</button>
             <button className={btnSeg(aba === 'cargas')} onClick={() => setAba('cargas')}><Truck size={13} className="inline mr-1" />Por carga{r ? ` · ${fmtN(cargasF.length)}` : ''}</button>
+            <button className={btnSeg(aba === 'solfin')} onClick={() => setAba('solfin')}><Wallet size={13} className="inline mr-1" />Despesas (solic. financeiras){r ? ` · ${fmtN(solF.length)}` : ''}</button>
           </div>
           <span className="text-xs text-gray-400">{busy && 'carregando…'}</span>
-          <div className="ml-auto flex items-center gap-2 bg-ink-800 px-2 rounded"><Search size={13} className="text-gray-500" /><input className="bg-transparent outline-none py-1 text-xs w-64" placeholder={aba === 'notas' ? 'NF, pedido, cliente, filial, carga, UF…' : 'carga, rota, motorista, placa, transportadora…'} value={busca} onChange={e => setBusca(e.target.value)} /></div>
+          <div className="ml-auto flex items-center gap-2 bg-ink-800 px-2 rounded"><Search size={13} className="text-gray-500" /><input className="bg-transparent outline-none py-1 text-xs w-64" placeholder={aba === 'notas' ? 'NF, pedido, cliente, filial, carga, UF…' : aba === 'cargas' ? 'carga, rota, motorista, placa, transportadora…' : 'favorecido, classe, carga, justificativa…'} value={busca} onChange={e => setBusca(e.target.value)} /></div>
         </div>
         <div className="overflow-auto max-h-[65vh]">
           {aba === 'notas' && (
@@ -168,7 +172,7 @@ export default function FaturamentoDiario() {
                 {ordC.th('Saída', 'data', 'text-left p-2 pl-3', 'data de saída do controle de saída; senão conferência do caminhão; senão expedição')}{ordC.th('Carga', 'rom', 'text-right p-2')}{ordC.th('Fil.', 'fil_id', 'text-center p-2')}{ordC.th('Rota / descrição', 'descricao', 'text-left p-2')}
                 {ordC.th('Motorista · placa', 'motorista', 'text-left p-2')}{ordC.th('Cli.', 'clientes', 'text-right p-2')}{ordC.th('Notas', 'qt_notas', 'text-right p-2')}{ordC.th('Valor da carga', 'vl_total', 'text-right p-2')}
                 {ordC.th('Frete', 'frete', 'text-right p-2', 'aprovado, senão lançado no romaneio')}{ordC.th('Vale', 'vale', 'text-right p-2')}{ordC.th('Líquido', 'liquido', 'text-right p-2')}{ordC.th('Situação do frete', 'frt_status', 'text-left p-2')}
-                {ordC.th('Descarrego', 'descarga', 'text-right p-2')}{ordC.th('Diária', 'diaria', 'text-right p-2')}{ordC.th('Pedágio', 'pedagio', 'text-right p-2')}{ordC.th('ICMS frete', 'icms_frete', 'text-right p-2', 'guias DAE-10 das notas da carga')}{ordC.th('Custo logístico', 'custo_total', 'text-right p-2 pr-3')}</tr></thead>
+                {ordC.th('Descarrego', 'descarga', 'text-right p-2')}{ordC.th('Diária', 'diaria', 'text-right p-2')}{ordC.th('Pedágio', 'pedagio', 'text-right p-2')}{ordC.th('Solic. fin.', 'solfin', 'text-right p-2', 'solicitações financeiras do portal com o número deste romaneio no documento interno')}{ordC.th('ICMS frete', 'icms_frete', 'text-right p-2', 'guias DAE-10 das notas da carga')}{ordC.th('Custo logístico', 'custo_total', 'text-right p-2 pr-3')}</tr></thead>
               <tbody>{ordC.ordenadas.map(c => (
                 <tr key={c.rom} className="border-t border-ink-700 hover:bg-ink-800/40 cursor-pointer" onClick={() => setCargaAberta(c)} title="ver as notas desta carga">
                   <td className="p-2 pl-3 font-mono text-gray-300">{dBR(c.data)}</td><td className="p-2 text-right font-mono text-gray-200">{c.rom}</td><td className="p-2 text-center font-mono text-gray-400">{c.fil_id}</td>
@@ -179,9 +183,27 @@ export default function FaturamentoDiario() {
                   <td className="p-2 text-right font-mono text-amber-300">{c.frete ? fmtV(c.frete) : '—'}</td><td className="p-2 text-right font-mono text-gray-400">{c.vale ? fmtV(c.vale) : '—'}</td><td className="p-2 text-right font-mono text-amber-200">{c.frete ? fmtV(c.liquido) : '—'}</td>
                   <td className="p-2 text-gray-400 max-w-[150px]"><div className="truncate" title={c.tit_status ? `título: ${c.tit_status}` : ''}>{FRT[c.frt_status] || c.frt_status || (c.frete_lancado ? 'lançado' : '—')}</div></td>
                   <td className="p-2 text-right font-mono text-gray-300">{c.descarga ? fmtV(c.descarga) : '—'}</td><td className="p-2 text-right font-mono text-gray-300">{c.diaria ? fmtV(c.diaria) : '—'}</td><td className="p-2 text-right font-mono text-gray-300">{c.pedagio ? fmtV(c.pedagio) : '—'}</td>
+                  <td className="p-2 text-right font-mono text-amber-300" title={c.qt_solfin ? `${c.qt_solfin} solicitação(ões)` : ''}>{c.solfin ? fmtV(c.solfin) : '—'}</td>
                   <td className="p-2 text-right font-mono text-gray-300">{c.icms_frete ? fmtV(c.icms_frete) : '—'}</td><td className="p-2 pr-3 text-right font-mono text-gray-100 font-semibold">{c.custo_total ? fmtV(c.custo_total) : '—'}</td>
                 </tr>))}
-                {r && !ordC.ordenadas.length && <tr><td colSpan={17} className="p-6 text-center text-gray-500">Nenhuma carga saiu no período.</td></tr>}</tbody>
+                {r && !ordC.ordenadas.length && <tr><td colSpan={18} className="p-6 text-center text-gray-500">Nenhuma carga saiu no período.</td></tr>}</tbody>
+            </table>)}
+          {aba === 'solfin' && (
+            <table className="w-full min-w-[1300px] text-xs whitespace-nowrap">
+              <thead className="bg-ink-900/70 text-gray-400 uppercase text-[10px] sticky top-0"><tr>
+                {ordS.th('Pagamento', 'data', 'text-left p-2 pl-3')}{ordS.th('ID', 'id', 'text-right p-2')}{ordS.th('Fil.', 'fil_id', 'text-center p-2')}{ordS.th('Classe', 'classe_descr', 'text-left p-2')}{ordS.th('Favorecido', 'favorecido', 'text-left p-2')}
+                {ordS.th('Valor', 'valor', 'text-right p-2')}{ordS.th('Situação', 'status_descr', 'text-left p-2')}{ordS.th('Tipo', 'modalidade', 'text-center p-2')}{ordS.th('Carga', 'romaneio', 'text-right p-2', 'documento interno igual ao número de um romaneio do período')}{ordS.th('Doc. interno', 'doc_interno', 'text-left p-2')}{ordS.th('Solicitante', 'solicitante', 'text-left p-2')}{ordS.th('Justificativa', 'justificativa', 'text-left p-2 pr-3')}</tr></thead>
+              <tbody>{ordS.ordenadas.map(s => (
+                <tr key={s.id} className={`border-t border-ink-700 hover:bg-ink-800/40 ${s.efetiva ? '' : 'opacity-50'}`}>
+                  <td className="p-2 pl-3 font-mono text-gray-300">{dBR(s.data)}</td><td className="p-2 text-right font-mono text-gray-400">{s.id}</td><td className="p-2 text-center font-mono text-gray-400">{s.fil_id}</td>
+                  <td className="p-2 text-gray-300 max-w-[200px]"><div className="truncate" title={`${s.classe} ${s.classe_descr}`}><span className="font-mono text-gray-500">{s.classe}</span> {s.classe_descr}</div></td>
+                  <td className="p-2 text-gray-200 max-w-[220px]"><div className="truncate" title={s.favorecido}>{s.favorecido || '—'}</div></td>
+                  <td className="p-2 text-right font-mono text-amber-300">{fmtV(s.valor)}</td><td className="p-2 text-gray-300">{s.status_descr}</td><td className="p-2 text-center text-gray-400">{s.modalidade}</td>
+                  <td className="p-2 text-right font-mono text-sky-300">{s.romaneio ? <span className="hover:underline cursor-pointer" onClick={() => { const c = r.cargas.find(x => x.rom === s.romaneio); if (c) setCargaAberta(c); }}>{s.romaneio}</span> : '—'}</td>
+                  <td className="p-2 font-mono text-gray-400 max-w-[120px]"><div className="truncate" title={s.doc_interno}>{s.doc_interno || '—'}</div></td><td className="p-2 text-gray-400">{s.solicitante}</td>
+                  <td className="p-2 pr-3 text-gray-400 max-w-[360px]"><div className="truncate" title={s.justificativa}>{s.justificativa}</div></td>
+                </tr>))}
+                {r && !ordS.ordenadas.length && <tr><td colSpan={12} className="p-6 text-center text-gray-500">Nenhuma solicitação financeira com pagamento no período.</td></tr>}</tbody>
             </table>)}
         </div>
       </div>
@@ -219,6 +241,7 @@ function ModalCarga({ carga: c, notas, onClose }) {
             <Linha l="Situação" v={FRT[c.frt_status] || c.frt_status || '—'} /><Linha l="Pago por · título" v={`${c.pagador || '—'}${c.fil_pagamento ? ` (${c.fil_pagamento})` : ''}${c.tit_status ? ` · ${c.tit_status}` : ''}`} /></div>
           <div className="bg-ink-900 rounded p-3 space-y-1"><div className="text-[11px] uppercase text-gray-500 mb-1">Despesas e impostos do frete</div>
             <Linha l="Descarrego" v={c.descarga ? fmt(c.descarga) : '—'} /><Linha l="Diária" v={c.diaria ? fmt(c.diaria) : '—'} /><Linha l="Pedágio" v={c.pedagio ? fmt(c.pedagio) : '—'} /><Linha l="Combustível · outros" v={`${c.comb ? fmt(c.comb) : '—'} · ${c.outros ? fmt(c.outros) : '—'}`} />
+            <Linha l={`Solicitações financeiras (${fmtN(c.qt_solfin)})`} v={c.solfin ? fmt(c.solfin) : '—'} cls="text-amber-300" />
             <Linha l={`ICMS do frete (${fmtN(c.qt_dae)} guias DAE-10)`} v={c.icms_frete ? fmt(c.icms_frete) : '—'} /><Linha l="Custo logístico total" v={fmt(c.custo_total)} cls="text-gray-100 font-semibold" /></div>
         </div>
         <div className="px-4 py-2 text-xs text-gray-400 border-b border-ink-700">{fmtN(notas.length)} nota(s) desta carga emitidas no período carregado · {fmt(tot.v)} · impostos {fmt(tot.i)}{c.qt_notas > notas.length ? ` · o controle de saída registra ${fmtN(c.qt_notas)} notas (as demais foram emitidas fora do período)` : ''}</div>

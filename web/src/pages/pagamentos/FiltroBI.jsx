@@ -45,41 +45,85 @@ export function useFiltroBI() {
 // texto curto do filtro (para titulos e Excel)
 export const descreveFiltroBI = f => [
   { G: 'Geral', P: 'PRO', F: 'Fiscal' }[f.vis],
-  f.fil.length ? `filial ${f.fil.join(', ')}` : 'todas as filiais',
+  f.fil.length ? `empresas: ${rotuloFiliais(f.fil, cacheFiliais || [])}` : 'todas as filiais',
   f.grupo ? 'com grupo' : null,
   f.fisco ? 'com impostos' : null,
   (f.de || f.ate) ? `${f.base === 'E' ? 'emissão' : 'vencimento'} ${f.de ? f.de.split('-').reverse().join('/') : '…'} a ${f.ate ? f.ate.split('-').reverse().join('/') : '…'}` : null
 ].filter(Boolean).join(' · ');
 
-// seletor de empresas/filiais (uma, varias ou todas). sel = ['200','400'] (strings); onChange(novaLista)
-export function SeletorFiliais({ sel, onChange }) {
+// [29/12/2026 macbook] lista de filiais (com empresa = CNPJ raiz) vinda da API, com cache no modulo
+export function useFiliais() {
   const [filiais, setFiliais] = useState(cacheFiliais || []);
+  useEffect(() => { if (cacheFiliais) { setFiliais(cacheFiliais); return; } api.pagFiliais().then(r => { cacheFiliais = r; setFiliais(r); }).catch(() => {}); }, []);
+  return filiais;
+}
+// nome curto da empresa para rotulos: "QUALITY IND DE ESQUADRIAS..." -> "QUALITY"
+export const nomeCurto = s => { const t = String(s || '').trim(); const c = t.split(/\s+(?:IND\b|INDUSTRIA\b|INDÚSTRIA\b|COM\b|COMERCIO\b|COMÉRCIO\b|DIST\b|DISTRIBUIDORA\b|LTDA\b|EIRELI\b|ME\b|UNIPESSOAL\b|ADMINISTRADORA\b|-\s)/i)[0].trim(); return (c || t).slice(0, 24); };
+export const agrupaEmpresas = filiais => { const m = new Map(); for (const f of filiais) { const g = m.get(f.empresa_id) || { id: f.empresa_id, nome: f.empresa_nome || f.nome, filiais: [] }; g.filiais.push(f); m.set(f.empresa_id, g); } return [...m.values()]; };
+// rotulo das filiais selecionadas: empresas inteiras pelo nome, o resto pelo codigo
+export function rotuloFiliais(sel, filiais) {
+  if (!sel.length) return 'todas';
+  const usados = new Set(), partes = [];
+  for (const g of agrupaEmpresas(filiais || [])) {
+    const ids = g.filiais.map(f => String(f.fil_id));
+    if (g.filiais.length > 1 && ids.every(i => sel.includes(i))) { partes.push(nomeCurto(g.nome)); ids.forEach(i => usados.add(i)); }
+  }
+  const soltas = sel.filter(i => !usados.has(i));
+  if (soltas.length) partes.push(soltas.length <= 3 ? soltas.join(', ') : `${soltas.length} filiais`);
+  const t = partes.join(' + ');
+  return t.length > 40 ? `${sel.length} filiais` : t;
+}
+
+// seletor de empresas/filiais em dois niveis: empresa (marca todas as filiais dela) > filial. sel = ['200','400'] (strings); onChange(novaLista)
+// [29/12/2026 macbook] devolutiva da Quality de 15/12, topico 2 ("selecionar empresa (agrupando ou nao) x grupo"): antes era uma lista
+// chapada de 27 codigos com nomes repetidos; escolher "a Freedom" exigia marcar 7 filiais uma a uma.
+export function SeletorFiliais({ sel, onChange }) {
+  const filiais = useFiliais();
   const [abre, setAbre] = useState(false);
+  const [busca, setBusca] = useState('');
   const ref = useRef(null);
-  useEffect(() => { if (!cacheFiliais) api.pagFiliais().then(r => { cacheFiliais = r; setFiliais(r); }).catch(() => {}); }, []);
   useEffect(() => {
     if (!abre) return;
     const h = e => { if (ref.current && !ref.current.contains(e.target)) setAbre(false); };
     document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h);
   }, [abre]);
-  const marca = id => onChange(sel.includes(id) ? sel.filter(x => x !== id) : [...sel, id].sort((a, b) => a - b));
+  const empresas = useMemo(() => agrupaEmpresas(filiais), [filiais]);
+  const ids = g => g.filiais.map(f => String(f.fil_id));
+  const todasDe = g => ids(g).every(i => sel.includes(i));
+  const algumaDe = g => ids(g).some(i => sel.includes(i));
+  const marcaFil = id => onChange(sel.includes(id) ? sel.filter(x => x !== id) : [...sel, id].sort((a, b) => a - b));
+  const marcaEmp = g => { const i = ids(g); onChange(todasDe(g) ? sel.filter(x => !i.includes(x)) : [...new Set([...sel, ...i])].sort((a, b) => a - b)); };
+  const q = busca.trim().toLowerCase();
+  const casa = f => !q || String(f.fil_id).includes(q) || (f.nome || '').toLowerCase().includes(q) || (f.empresa_nome || '').toLowerCase().includes(q);
   return (
     <div className="relative" ref={ref}>
-      <button className="bg-ink-800 hover:bg-ink-700 text-gray-300 rounded px-3 py-1" onClick={() => setAbre(a => !a)}>
-        Empresas: {sel.length ? (sel.length <= 3 ? sel.join(', ') : `${sel.length} filiais`) : 'todas'} ▾
+      <button className="bg-ink-800 hover:bg-ink-700 text-gray-300 rounded px-3 py-1" onClick={() => setAbre(a => !a)} title="Escolha uma empresa inteira (todas as filiais dela) ou filiais avulsas. Vazio = todas.">
+        Empresas: {rotuloFiliais(sel, filiais)} ▾
       </button>
       {abre && (
-        <div className="absolute z-40 mt-1 w-80 max-h-80 overflow-auto bg-ink-900 border border-ink-700 rounded shadow-xl p-2 space-y-0.5">
-          <div className="flex justify-between px-1 pb-1 border-b border-ink-700 mb-1">
+        <div className="absolute z-40 mt-1 w-[26rem] max-h-96 overflow-auto bg-ink-900 border border-ink-700 rounded shadow-xl p-2 space-y-0.5">
+          <div className="flex items-center gap-2 px-1 pb-1 border-b border-ink-700 mb-1">
+            <input autoFocus className="flex-1 bg-ink-800 text-gray-300 rounded px-2 py-0.5 outline-none" placeholder="buscar empresa ou filial…" value={busca} onChange={e => setBusca(e.target.value)} />
             <button className="text-prim-400 hover:underline" onClick={() => onChange([])}>todas</button>
             <button className="text-gray-400 hover:underline" onClick={() => setAbre(false)}>fechar</button>
           </div>
-          {filiais.map(x => (
-            <label key={x.fil_id} className="flex items-center gap-2 px-1 py-0.5 rounded hover:bg-ink-800 cursor-pointer">
-              <input type="checkbox" checked={sel.includes(String(x.fil_id))} onChange={() => marca(String(x.fil_id))} />
-              <span className="font-mono text-gray-400 w-10">{x.fil_id}</span><span className="text-gray-300 truncate">{x.nome}</span>
-            </label>
-          ))}
+          {empresas.map(g => {
+            const vis = g.filiais.filter(casa); if (!vis.length) return null;
+            const multi = g.filiais.length > 1;
+            return (
+              <div key={g.id}>
+                {multi && (
+                  <label className="flex items-center gap-2 px-1 py-0.5 rounded hover:bg-ink-800 cursor-pointer font-semibold text-gray-200" title={`marcar ou desmarcar as ${g.filiais.length} filiais de ${g.nome}`}>
+                    <input type="checkbox" checked={todasDe(g)} ref={el => { if (el) el.indeterminate = !todasDe(g) && algumaDe(g); }} onChange={() => marcaEmp(g)} />
+                    <span className="truncate">{g.nome}</span><span className="text-gray-500 font-normal whitespace-nowrap">({g.filiais.length} filiais)</span>
+                  </label>)}
+                {vis.map(x => (
+                  <label key={x.fil_id} className={`flex items-center gap-2 py-0.5 rounded hover:bg-ink-800 cursor-pointer ${multi ? 'pl-6 pr-1' : 'px-1'}`} title={x.cnpj ? `${x.razao} · CNPJ ${x.cnpj}` : x.razao || x.nome}>
+                    <input type="checkbox" checked={sel.includes(String(x.fil_id))} onChange={() => marcaFil(String(x.fil_id))} />
+                    <span className="font-mono text-gray-400 w-10">{x.fil_id}</span><span className="text-gray-300 truncate">{x.nome}</span>
+                  </label>))}
+              </div>);
+          })}
           {!filiais.length && <div className="text-gray-500 p-2">carregando…</div>}
         </div>
       )}

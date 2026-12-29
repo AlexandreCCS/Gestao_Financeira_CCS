@@ -8,7 +8,7 @@ import { Wallet, Users, Gauge, Clock, CalendarClock, Building2, ListChecks, Acti
 import { api } from '../../api/client';
 import { CLASSE_COR } from '../credito/CarteiraCredito.jsx';
 import ModalAnalitico, { ResumoExecutivo } from './ModalAnalitico.jsx';
-import FiltroBI, { useFiltroBI } from './FiltroBI.jsx';
+import FiltroBI, { useFiltroBI, btnSeg } from './FiltroBI.jsx';
 import { useOrdena } from './ordena.jsx';
 
 const fmt  = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
@@ -38,6 +38,9 @@ export default function PainelPagamentos() {
   // [11/12/2026 macmini] filtros do BI (Geral/PRO/Fiscal, empresas, grupo, periodo) - tudo ao vivo
   const filtro = useFiltroBI();
   const ordFil = useOrdena(p?.por_filial, { d1_30: x => x.aging.d1_30, d31_60: x => x.aging.d31_60, d61_90: x => x.aging.d61_90, d90p: x => x.aging.d90p });
+  // [29/12/2026] "agrupando ou nao": a mesma tabela por filial ou por empresa (CNPJ raiz), devolutiva da Quality de 15/12 (topico 2)
+  const [porEmp, setPorEmp] = useState(false);
+  const ordEmp = useOrdena(p?.por_empresa || [], { d1_30: x => x.aging.d1_30, d31_60: x => x.aging.d31_60, d61_90: x => x.aging.d61_90, d90p: x => x.aging.d90p });
   const ordTop = useOrdena(p?.top_credores);
 
   useEffect(() => {
@@ -251,28 +254,35 @@ export default function PainelPagamentos() {
       {/* Por filial */}
       <div className="card overflow-hidden">
         <div className="bg-ink-900 px-4 py-3 border-b border-ink-700 text-sm font-semibold flex items-center gap-1.5">
-          <Building2 size={16} className="text-prim-400" /> Análise por filial (terceiros)
-          <span className="ml-auto text-xs text-gray-400">{p.por_filial.length} filial(is)</span>
+          <Building2 size={16} className="text-prim-400" /> Análise por {porEmp ? 'empresa' : 'filial'} (terceiros)
+          <div className="flex gap-1 ml-3" title="Por empresa = filiais do mesmo CNPJ raiz somadas (Quality, Freedom, PRO Freedom…). Por filial = cada unidade separada.">
+            {[[false, 'por filial'], [true, 'por empresa']].map(([v, l]) => <button key={l} className={btnSeg(porEmp === v)} onClick={() => setPorEmp(v)}>{l}</button>)}
+          </div>
+          <span className="ml-auto text-xs text-gray-400">{porEmp ? `${(p.por_empresa || []).length} empresa(s)` : `${p.por_filial.length} filial(is)`}</span>
         </div>
         <div className="overflow-auto max-h-[50vh]">
           <table className="w-full text-sm">
             <thead className="bg-ink-900/70 text-gray-400 uppercase text-xs sticky top-0">
               <tr>
-                {ordFil.th('Filial', 'fil_id', 'text-left p-2 pl-4')}{ordFil.th('Fornec.', 'qt_fornecedores', 'text-right p-2')}
-                {ordFil.th('Real em aberto', 'vl_total', 'text-right p-2')}{ordFil.th('A vencer', 'vl_avencer', 'text-right p-2')}{ordFil.th('Vencido', 'vl_vencido', 'text-right p-2')}
-                {ordFil.th('% vencido', 'pct_vencido', 'text-center p-2 w-[160px]')}
-                {ordFil.th('1-30', 'd1_30', 'text-right p-2', 'vencido há 1 a 30 dias')}{ordFil.th('31-60', 'd31_60', 'text-right p-2')}{ordFil.th('61-90', 'd61_90', 'text-right p-2')}{ordFil.th('90+', 'd90p', 'text-right p-2')}
-                {ordFil.th('Não reconh.', 'vl_nr', 'text-right p-2 pr-4')}
+                {(porEmp ? ordEmp : ordFil).th(porEmp ? 'Empresa' : 'Filial', porEmp ? 'empresa_nome' : 'fil_id', 'text-left p-2 pl-4')}{(porEmp ? ordEmp : ordFil).th('Fornec.', 'qt_fornecedores', 'text-right p-2')}
+                {(porEmp ? ordEmp : ordFil).th('Real em aberto', 'vl_total', 'text-right p-2')}{(porEmp ? ordEmp : ordFil).th('A vencer', 'vl_avencer', 'text-right p-2')}{(porEmp ? ordEmp : ordFil).th('Vencido', 'vl_vencido', 'text-right p-2')}
+                {(porEmp ? ordEmp : ordFil).th('% vencido', 'pct_vencido', 'text-center p-2 w-[160px]')}
+                {(porEmp ? ordEmp : ordFil).th('1-30', 'd1_30', 'text-right p-2', 'vencido há 1 a 30 dias')}{(porEmp ? ordEmp : ordFil).th('31-60', 'd31_60', 'text-right p-2')}{(porEmp ? ordEmp : ordFil).th('61-90', 'd61_90', 'text-right p-2')}{(porEmp ? ordEmp : ordFil).th('90+', 'd90p', 'text-right p-2')}
+                {(porEmp ? ordEmp : ordFil).th('Não reconh.', 'vl_nr', 'text-right p-2 pr-4')}
               </tr>
             </thead>
             <tbody>
-              {ordFil.ordenadas.map(f => (
-                <tr key={f.fil_id} className="border-t border-ink-700 hover:bg-ink-800/40 cursor-pointer" onClick={() => abre('filial', f.fil_id)} title="ver os títulos da filial">
-                  <td className="p-2 pl-4 font-mono text-gray-200">{f.fil_id}</td>
+              {(porEmp ? ordEmp : ordFil).ordenadas.map(f => { const chave = porEmp ? f.filiais.join(',') : f.fil_id, tipo = porEmp ? 'filiais' : 'filial'; return (
+                <tr key={porEmp ? f.empresa_id : f.fil_id} className="border-t border-ink-700 hover:bg-ink-800/40 cursor-pointer" onClick={() => abre(tipo, chave)} title={porEmp ? `ver os títulos das filiais ${f.filiais.join(', ')}` : 'ver os títulos da filial'}>
+                  <td className="p-2 pl-4">
+                    {porEmp
+                      ? <><div className="text-gray-200 truncate max-w-[280px]" title={f.empresa_nome}>{f.empresa_nome}</div><div className="text-[10px] text-gray-500 font-mono">{f.qt_filiais} filial(is): {f.filiais.join(', ')}</div></>
+                      : <><span className="font-mono text-gray-200">{f.fil_id}</span>{f.nome && <div className="text-[10px] text-gray-500 truncate max-w-[280px]" title={f.empresa_nome && f.empresa_nome !== f.nome ? `${f.nome} · ${f.empresa_nome}` : f.nome}>{f.nome}</div>}</>}
+                  </td>
                   <td className="p-2 text-right font-mono text-gray-300">{fmtN(f.qt_fornecedores)}</td>
                   <td className="p-2 text-right font-mono text-gray-400">{fmt(f.vl_total)}</td>
                   <td className="p-2 text-right font-mono text-emerald-300/80">{fmt(f.vl_avencer)}</td>
-                  <td className="p-2 text-right font-mono text-rose-300 font-semibold hover:underline" onClick={e => { e.stopPropagation(); abre('filial_vencido', f.fil_id); }}>{fmt(f.vl_vencido)}</td>
+                  <td className="p-2 text-right font-mono text-rose-300 font-semibold hover:underline" onClick={e => { e.stopPropagation(); abre(`${tipo}_vencido`, chave); }}>{fmt(f.vl_vencido)}</td>
                   <td className="p-2">
                     <div className="flex items-center gap-2">
                       <div className="flex-1 h-2 bg-ink-700 rounded overflow-hidden">
@@ -285,10 +295,9 @@ export default function PainelPagamentos() {
                   <td className="p-2 text-right font-mono text-xs text-amber-400">{f.aging.d31_60 ? fmtK(f.aging.d31_60) : '—'}</td>
                   <td className="p-2 text-right font-mono text-xs text-orange-400">{f.aging.d61_90 ? fmtK(f.aging.d61_90) : '—'}</td>
                   <td className="p-2 text-right font-mono text-xs text-rose-400 font-bold">{f.aging.d90p ? fmtK(f.aging.d90p) : '—'}</td>
-                  <td className="p-2 pr-4 text-right font-mono text-xs text-amber-300 hover:underline" onClick={e => { e.stopPropagation(); abre('filial_nr', f.fil_id); }}>{f.vl_nr ? fmtK(f.vl_nr) : '—'}</td>
-                </tr>
-              ))}
-              {p.por_filial.length === 0 && <tr><td colSpan={11} className="p-6 text-center text-gray-500">Sem dados por filial.</td></tr>}
+                  <td className="p-2 pr-4 text-right font-mono text-xs text-amber-300 hover:underline" onClick={e => { e.stopPropagation(); abre(`${tipo}_nr`, chave); }}>{f.vl_nr ? fmtK(f.vl_nr) : '—'}</td>
+                </tr>); })}
+              {(porEmp ? ordEmp : ordFil).ordenadas.length === 0 && <tr><td colSpan={11} className="p-6 text-center text-gray-500">Sem dados por {porEmp ? 'empresa' : 'filial'}.</td></tr>}
             </tbody>
           </table>
         </div>

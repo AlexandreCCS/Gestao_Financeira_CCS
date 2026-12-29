@@ -106,17 +106,38 @@ export default async function pagamentosRoutes(app) {
   const guard = { preHandler: [app.authenticate] };
 
   // [11/12/2026 macmini] Filiais com contas a pagar (seletor de empresa/filial do BI)
-  app.get('/pagamentos/filiais', guard, async () => {
+  // [29/12/2026 macbook] Agrupadas por EMPRESA = CNPJ raiz (Quality 09.508.322 = 100+200; Freedom 35.623.534 = 400, 401-404, 450, 460).
+  // Unidades "Pro" tem CNPJ ficticio (11111111, 501, 570...): viram a empresa PRO-FREEDOM pelo nome; o resto e empresa de uma filial.
+  // Devolutiva da Quality de 15/12, topico 2: "selecionar empresa (agrupando ou nao) x grupo". Filial = agente TAB 53 / PAD 1. Cache 1 h.
+  let filiaisCache = null, filiaisEm = 0;
+  async function listaFiliais() {
+    if (filiaisCache && Date.now() - filiaisEm < 3600000) return filiaisCache;
     const rows = await megaQuery(`
-      SELECT F.FIL_IN_CODIGO AS FIL, SUBSTR(NVL(A.AGN_ST_FANTASIA, A.AGN_ST_NOME),1,50) AS NOME
+      SELECT F.FIL_IN_CODIGO AS FIL, SUBSTR(NVL(A.AGN_ST_FANTASIA, A.AGN_ST_NOME),1,60) AS NOME, SUBSTR(A.AGN_ST_NOME,1,60) AS RAZAO, A.AGN_ST_CGC AS CNPJ
         FROM (SELECT DISTINCT FIL_IN_CODIGO FROM MEGA.FIN_VW_CONTASPAGAR WHERE SALDO_EM_ABERTO > 0
               UNION SELECT DISTINCT T.FIL_IN_CODIGO FROM MEGA.FIN_MOVIMENTO T, MEGA.FIN_REFERENCIAFIN R
                      WHERE R.REF_ST_TIPO = 'BXCPA' AND T.MOV_IN_NUMLANCTO = R.REF_MOV_IN_NUMLANCTO AND T.MOV_DT_DATADOCTO >= ADD_MONTHS(TRUNC(SYSDATE), -24)) F,
              MEGA.GLO_AGENTES A
-       WHERE A.AGN_IN_CODIGO (+) = F.FIL_IN_CODIGO
+       WHERE A.AGN_TAB_IN_CODIGO (+) = 53 AND A.AGN_PAD_IN_CODIGO (+) = 1 AND A.AGN_IN_CODIGO (+) = F.FIL_IN_CODIGO
        ORDER BY F.FIL_IN_CODIGO`);
-    return rows.map(r => ({ fil_id: num(r.FIL), nome: r.NOME || `Filial ${r.FIL}` }));
-  });
+    const base = rows.map(r => {
+      const fil = num(r.FIL), dig = String(r.CNPJ || '').replace(/\D/g, ''), nome = r.NOME || `Filial ${fil}`, razao = r.RAZAO || nome;
+      const cnpjOk = dig.length === 14;
+      const empresa_id = cnpjOk ? dig.slice(0, 8) : (/PRO[ -]?FREEDOM/i.test(`${nome} ${razao}`) ? 'PRO-FREEDOM' : `F${fil}`);
+      return { fil_id: fil, nome, razao, cnpj: cnpjOk ? dig.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5') : null, ordem: cnpjOk ? dig.slice(8, 12) : null, empresa_id };
+    });
+    const grupos = new Map();
+    for (const f of base) { const g = grupos.get(f.empresa_id) || []; g.push(f); grupos.set(f.empresa_id, g); }
+    for (const [id, g] of grupos) {
+      const matriz = g.find(x => x.ordem === '0001') || g[0];
+      const nomeEmp = id === 'PRO-FREEDOM' ? 'PRO FREEDOM (lojas e CD)' : (g.length > 1 ? matriz.razao : matriz.nome);
+      for (const f of g) { f.empresa_nome = nomeEmp; f.qt_filiais = g.length; }
+    }
+    base.sort((a, b) => a.empresa_nome.localeCompare(b.empresa_nome, 'pt-BR') || a.fil_id - b.fil_id);
+    filiaisCache = base; filiaisEm = Date.now();
+    return base;
+  }
+  app.get('/pagamentos/filiais', guard, async () => listaFiliais());
 
   // Painel Executivo --------------------------------------------------------
   // [11/12/2026 macmini] AO VIVO e com filtros (visao PRO/Fiscal/Geral, filiais, grupo, periodo). Os titulos em aberto vem
@@ -124,7 +145,7 @@ export default async function pagamentosRoutes(app) {
   app.get('/pagamentos/painel', guard, async (req) => {
     const f = filtro(req.query);
     const fg = { ...f, grupo: true };     // traz o grupo junto e separa aqui (cartao "Empresas do grupo")
-    const [linR, nomR, evolR, recR, mesR, fiscoR] = await Promise.all([
+    const [linR, nomR, evolR, recR, mesR, fiscoR, filsR] = await Promise.all([
       megaQuery(`
         SELECT C.AGN_IN_CODIGO AS AGN, C.FIL_IN_CODIGO AS FIL, NVL(C.MOV_BO_TITRECONHECIDO,'N') AS REC,
                CASE WHEN ${DOCF('C')} IS NULL THEN 'P' ELSE 'F' END AS FIS,
@@ -168,9 +189,11 @@ export default async function pagamentosRoutes(app) {
         SELECT COUNT(DISTINCT C.AGN_IN_CODIGO) AS QTA, COUNT(*) AS QT, SUM(C.SALDO_EM_ABERTO) AS VL,
                SUM(CASE WHEN ${DVx('C')} < TRUNC(SYSDATE) THEN C.SALDO_EM_ABERTO ELSE 0 END) AS VENC
           FROM MEGA.FIN_VW_CONTASPAGAR C
-         WHERE C.SALDO_EM_ABERTO > 0 AND NVL(C.MOV_BO_TITRECONHECIDO,'N') = 'S' AND ${wTit({ ...f, fisco: true }, 'C')} AND ${EH_FISCO('C')}`)
+         WHERE C.SALDO_EM_ABERTO > 0 AND NVL(C.MOV_BO_TITRECONHECIDO,'N') = 'S' AND ${wTit({ ...f, fisco: true }, 'C')} AND ${EH_FISCO('C')}`),
+      listaFiliais()
     ]);
     const fiscoT = fiscoR[0] || {};
+    const mapFil = new Map(filsR.map(x => [x.fil_id, x]));
 
     const nomes = new Map(nomR.map(r => [num(r.AGN), r]));
     const grpSet = new Set(GRUPO_IDS);
@@ -213,6 +236,19 @@ export default async function pagamentosRoutes(app) {
       }
       porFil.set(l.fil, x);
     }
+    // [29/12/2026] por EMPRESA (CNPJ raiz): a Quality pediu "selecionar empresa (agrupando ou nao)". Fornecedores distintos por empresa.
+    const porEmp = new Map();
+    for (const l of dentro) {
+      const fi = mapFil.get(l.fil), eid = fi?.empresa_id || `F${l.fil}`;
+      const x = porEmp.get(eid) || { empresa_id: eid, empresa_nome: fi?.empresa_nome || `Filial ${l.fil}`, filiais: new Set(), agn: new Set(), vl_total: 0, vl_vencido: 0, vl_nr: 0, aging: { d1_30: 0, d31_60: 0, d61_90: 0, d90p: 0 } };
+      x.filiais.add(l.fil);
+      if (!l.rec) x.vl_nr += l.vl;
+      else {
+        x.agn.add(l.agn); x.vl_total += l.vl;
+        if (l.d < 0) { x.vl_vencido += l.vl; const k = l.d >= -30 ? 'd1_30' : l.d >= -60 ? 'd31_60' : l.d >= -90 ? 'd61_90' : 'd90p'; x.aging[k] += l.vl; }
+      }
+      porEmp.set(eid, x);
+    }
     // semanas (a vencer, real)
     const semanas = []; for (let i = 0; i < 8; i++) { const ls = real.filter(l => l.d >= i * 7 && l.d < (i + 1) * 7); semanas.push({ semana: i + 1, vl: soma(ls), qt: ls.reduce((x, l) => x + l.qt, 0) }); }
     const rec = recR[0] || {};
@@ -249,7 +285,11 @@ export default async function pagamentosRoutes(app) {
       evolucao: evolR.map(r => ({ data: r.DT, vl_total: num(r.VL_TOTAL), vl_vencido: num(r.VL_VENCIDO), vl_nr: num(r.VL_NR), score_medio: num(r.SCORE_MEDIO), pct_vencido: pct(num(r.VL_VENCIDO), num(r.VL_TOTAL)) })),
       forecast: { semanas },
       caixa: { desembolso_7: vlVenc + av7, recebimento_7: num(rec.J7), desembolso_30: vlVenc + av30, recebimento_30: num(rec.J30), gap_30: num(rec.J30) - (vlVenc + av30) },
-      por_filial: [...porFil.values()].map(x => ({ fil_id: x.fil_id, qt_fornecedores: x.agn.size, vl_total: x.vl_total, vl_vencido: x.vl_vencido, pct_vencido: pct(x.vl_vencido, x.vl_total),
+      por_filial: [...porFil.values()].map(x => ({ fil_id: x.fil_id, nome: mapFil.get(x.fil_id)?.nome || null, empresa_id: mapFil.get(x.fil_id)?.empresa_id || `F${x.fil_id}`,
+        empresa_nome: mapFil.get(x.fil_id)?.empresa_nome || null, qt_fornecedores: x.agn.size, vl_total: x.vl_total, vl_vencido: x.vl_vencido, pct_vencido: pct(x.vl_vencido, x.vl_total),
+        vl_nr: x.vl_nr, vl_avencer: x.vl_total - x.vl_vencido, aging: x.aging })).sort((a, b) => b.vl_vencido - a.vl_vencido),
+      por_empresa: [...porEmp.values()].map(x => ({ empresa_id: x.empresa_id, empresa_nome: x.empresa_nome, filiais: [...x.filiais].sort((a, b) => a - b), qt_filiais: x.filiais.size,
+        qt_fornecedores: x.agn.size, vl_total: x.vl_total, vl_vencido: x.vl_vencido, pct_vencido: pct(x.vl_vencido, x.vl_total),
         vl_nr: x.vl_nr, vl_avencer: x.vl_total - x.vl_vencido, aging: x.aging })).sort((a, b) => b.vl_vencido - a.vl_vencido),
       top_credores: top.map(a => { const n = nomes.get(a.agn); return { agn_id: a.agn, fornecedor: n?.FORN || `Fornecedor ${a.agn}`, vl_total: a.total, vl_vencido: a.venc,
         maior_atraso: Math.max(0, -a.dmin), av30: a.av30, score: n?.SCORE != null ? num(n.SCORE) : null, classe: n?.CLASSE || null }; }),
@@ -631,6 +671,15 @@ export default async function pagamentosRoutes(app) {
     else if (tipo === 'filial') { const fl = qsafeN(chave); if (fl == null) throw Object.assign(new Error('filial invalida'), { statusCode: 400 }); where = `${REAL} AND C.FIL_IN_CODIGO = ${fl}`; titulo = `Contas a pagar real da filial ${fl}`; }
     else if (tipo === 'filial_vencido') { const fl = qsafeN(chave); if (fl == null) throw Object.assign(new Error('filial invalida'), { statusCode: 400 }); where = `${REAL} AND C.FIL_IN_CODIGO = ${fl} AND ${DV} < TRUNC(SYSDATE)`; titulo = `Vencido real da filial ${fl}`; }
     else if (tipo === 'filial_nr') { const fl = qsafeN(chave); if (fl == null) throw Object.assign(new Error('filial invalida'), { statusCode: 400 }); where = `${BASE} AND NVL(C.MOV_BO_TITRECONHECIDO,'N') = 'N' AND C.FIL_IN_CODIGO = ${fl}`; titulo = `Não reconhecidos da filial ${fl}`; }
+    else if (tipo === 'filiais' || tipo === 'filiais_vencido' || tipo === 'filiais_nr') {
+      // [29/12/2026] linha "por empresa" da analise por filial: chave = lista de filiais da empresa (200,400)
+      const ids = [...new Set(String(chave || '').split(',').map(qsafeN).filter(n => n != null))].slice(0, 60);
+      if (!ids.length) throw Object.assign(new Error('filiais invalidas'), { statusCode: 400 });
+      const IN = `C.FIL_IN_CODIGO IN (${ids.join(',')})`, rot = ids.length === 1 ? `da filial ${ids[0]}` : `das filiais ${ids.join(', ')}`;
+      if (tipo === 'filiais') { where = `${REAL} AND ${IN}`; titulo = `Contas a pagar real ${rot}`; }
+      else if (tipo === 'filiais_vencido') { where = `${REAL} AND ${IN} AND ${DV} < TRUNC(SYSDATE)`; titulo = `Vencido real ${rot}`; }
+      else { where = `${BASE} AND NVL(C.MOV_BO_TITRECONHECIDO,'N') = 'N' AND ${IN}`; titulo = `Não reconhecidos ${rot}`; }
+    }
     else if (tipo === 'semana_n') { const n = qsafeN(chave); if (n == null || n < 1 || n > 8) throw Object.assign(new Error('semana invalida'), { statusCode: 400 }); where = `${REAL} AND ${DV} >= TRUNC(SYSDATE) + ${(n - 1) * 7} AND ${DV} < TRUNC(SYSDATE) + ${n * 7}`; titulo = `Desembolso previsto na semana ${n}`; }
     else if (tipo === 'mes') {
       if (!/^\d{4}-\d{2}$/.test(chave)) throw Object.assign(new Error('mes invalido'), { statusCode: 400 });

@@ -28,9 +28,11 @@ export default function PainelOrcamento() {
   const [orc, setOrc] = useState(1);
   const [pers, setPers] = useState([]);        // codigos de periodo do Mega escolhidos; vazio = ano corrente (padrao da API)
   const [fil, setFil] = useState([]);
+  // [29/12/2026] Alexandre: "tire esses filtros e traga tudo, apenas esconda eles por enquanto" -> padrao traz tudo e as caixas ficam ocultas
+  const FILTROS_AVANCADOS = false;
   const [soAjuste, setSoAjuste] = useState(false);
-  const [mostrarPadrao, setMostrarPadrao] = useState(false);
-  const [todosGrupos, setTodosGrupos] = useState(false);
+  const [mostrarPadrao, setMostrarPadrao] = useState(true);
+  const [todosGrupos, setTodosGrupos] = useState(true);
   const [busca, setBusca] = useState('');
   const [r, setR] = useState(null); const [busy, setBusy] = useState(false); const [erro, setErro] = useState('');
   const [aberta, setAberta] = useState(null);   // conta aberta no modal
@@ -80,9 +82,11 @@ export default function PainelOrcamento() {
           return <select className="bg-ink-800 text-gray-300 rounded px-2 py-1" value={orc} onChange={e => setOrc(Number(e.target.value))} title="Orçamento cadastrado no Mega">{ativos.map(o => <option key={o.cod} value={o.cod}>{o.nome}</option>)}</select>; })()}
         <SeletorPeriodos periodos={periodos} sel={persSel} onChange={setPers} rotulo={rotuloPer} />
         <SeletorFiliais sel={fil} onChange={setFil} />
+        {FILTROS_AVANCADOS && <>
         <label className="flex items-center gap-1.5 text-gray-300 cursor-pointer" title="Mostra só as contas que receberam ajuste de verba no período"><input type="checkbox" checked={soAjuste} onChange={e => setSoAjuste(e.target.checked)} /> só contas com ajuste de verba</label>
-        <label className="flex items-center gap-1.5 text-gray-300 cursor-pointer" title="O módulo tem lançamentos de exatamente R$ 1.000.000 por conta e mês em várias filiais (carga de teste), valores acima de R$ 1 bilhão e verbas gravadas com o próprio código da conta. Por padrão ficam fora do orçado."><input type="checkbox" checked={mostrarPadrao} onChange={e => setMostrarPadrao(e.target.checked)} /> mostrar verba padrão/implausível</label>
-        <label className="flex items-center gap-1.5 text-gray-300 cursor-pointer" title="Por padrão só o grupo 12 (Saída de recursos). Marque para ver também Entrada de recursos (receitas e deduções) e Compensações."><input type="checkbox" checked={todosGrupos} onChange={e => setTodosGrupos(e.target.checked)} /> incluir entradas e compensações</label>
+        <label className="flex items-center gap-1.5 text-gray-300 cursor-pointer" title="O módulo tem lançamentos de exatamente R$ 1.000.000 por conta e mês em várias filiais (carga de teste), valores acima de R$ 1 bilhão e verbas gravadas com o próprio código da conta."><input type="checkbox" checked={mostrarPadrao} onChange={e => setMostrarPadrao(e.target.checked)} /> mostrar verba padrão/implausível</label>
+        <label className="flex items-center gap-1.5 text-gray-300 cursor-pointer" title="Grupo 12 (Saída de recursos) e também Entrada de recursos (receitas e deduções) e Compensações."><input type="checkbox" checked={todosGrupos} onChange={e => setTodosGrupos(e.target.checked)} /> incluir entradas e compensações</label>
+        </>}
         <button className="btn-ghost" onClick={carregar} disabled={busy}><RefreshCw size={14} className={busy ? 'animate-spin' : ''} /> {busy ? 'carregando…' : 'atualizar'}</button>
       </div>
 

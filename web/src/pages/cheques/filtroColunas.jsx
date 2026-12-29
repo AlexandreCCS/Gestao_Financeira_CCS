@@ -44,10 +44,11 @@ export function useFiltroColunas(linhas, cols) {
   const filtradas = useMemo(() => filtrar(linhas), [linhas, f, ordem]);
   const clicar = k => setOrdem(o => (!o || o.k !== k ? { k, dir: 'asc' } : o.dir === 'asc' ? { k, dir: 'desc' } : null));
   // titulo clicavel da coluna: cab('Valor', 'val', 'text-right px-3 py-2')
-  const cab = (rotulo, k, cls = '') => {
+  // [29/12/2026] 4o argumento opcional: dica (title) explicando a coluna, usada no BI de faturamento
+  const cab = (rotulo, k, cls = '', dica) => {
     const at = ordem?.k === k;
     return (<th key={k || rotulo} className={`${cls} ${k ? 'cursor-pointer select-none hover:text-gray-300' : ''} ${at ? 'text-prim-400' : ''}`} onClick={k ? () => clicar(k) : undefined}
-      title={k ? (at ? (ordem.dir === 'asc' ? 'Crescente. Clique para decrescente' : 'Decrescente. Clique para voltar à ordem original') : 'Clique para ordenar') : undefined}>
+      title={dica || (k ? (at ? (ordem.dir === 'asc' ? 'Crescente. Clique para decrescente' : 'Decrescente. Clique para voltar à ordem original') : 'Clique para ordenar') : undefined)}>
       {rotulo}{k ? <span className={`ml-1 ${at ? '' : 'opacity-30'}`}>{at ? (ordem.dir === 'asc' ? '▲' : '▼') : '↕'}</span> : null}</th>);
   };
   const limpar = () => setF({});

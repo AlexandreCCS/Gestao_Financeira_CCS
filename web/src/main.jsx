@@ -23,6 +23,7 @@ import FichaFornecedor from './pages/pagamentos/FichaFornecedor.jsx';
 import ParametrosFornecedor from './pages/pagamentos/ParametrosFornecedor.jsx';
 import AjudaPagamentos from './pages/pagamentos/Ajuda.jsx';
 import PainelPagamentosPeriodo from './pages/pagamentos/PainelPagamentosPeriodo.jsx';   // [11/12/2026 macmini] Painel de Pagamentos
+import PainelOrcamento from './pages/pagamentos/PainelOrcamento.jsx';   // [29/12/2026 macbook] Painel de Orcamento
 // [10/07/2026 - Alexandre Carvalho] modulo Liberacao de Data de Baixa
 import LiberacaoBaixa from './pages/LiberacaoBaixa.jsx';
 import LiberacaoExcAlt from './pages/LiberacaoExcAlt.jsx';
@@ -114,6 +115,7 @@ createRoot(document.getElementById('root')).render(
       <Route path="/pagamentos/painel"          element={<Protect modulo="PAGAMENTOS"><PainelPagamentos /></Protect>} />
       <Route path="/pagamentos/carteira"        element={<Protect modulo="PAGAMENTOS"><CarteiraFornecedores /></Protect>} />
       <Route path="/pagamentos/pagos"           element={<Protect modulo="PAGAMENTOS"><PainelPagamentosPeriodo /></Protect>} />
+      <Route path="/pagamentos/orcamento"       element={<Protect modulo="PAGAMENTOS"><PainelOrcamento /></Protect>} />
       <Route path="/pagamentos/fornecedor/:agn" element={<Protect modulo="PAGAMENTOS"><FichaFornecedor /></Protect>} />
       <Route path="/pagamentos/parametros"      element={<Protect modulo="PAGAMENTOS" adminOnly><ParametrosFornecedor /></Protect>} />
       <Route path="/pagamentos/ajuda"           element={<Protect modulo="PAGAMENTOS"><AjudaPagamentos /></Protect>} />

@@ -175,6 +175,9 @@ export const api = {
   pagTitulo:     (lancto) => req(`/pagamentos/titulo/${lancto}`),
   pagPagos:      (qs) => req(`/pagamentos/pagos?${qs}`),
   pagRateioOpcoes: () => req('/pagamentos/rateio-opcoes'),
+  // [29/12/2026 macbook] Painel de Orcamento (devolutiva Quality 15/12, topico 3)
+  pagOrcamento:      (qs) => req(`/pagamentos/orcamento?${qs}`),
+  pagOrcamentoConta: (qs) => req(`/pagamentos/orcamento/conta?${qs}`),
   pagFornecedor: (agn) => req(`/pagamentos/fornecedor/${agn}`),
   // [11/12/2026 macmini] fornecedores de um item (24 m) com o ultimo pedido de cada um - modal Alternativos da Ficha
   pagItemFornecedores: (pro, agn) => req(`/pagamentos/item/${pro}/fornecedores${agn ? `?agn=${agn}` : ''}`),

@@ -21,6 +21,7 @@ async function adminOnly(req, reply) {
 const num = v => Number(v || 0);
 const pct = (a, b) => b > 0 ? Math.round(a / b * 1000) / 10 : 0;
 const fmtR = v => 'R$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtN = v => Number(v || 0).toLocaleString('pt-BR');
 const qsafeN = v => { const n = parseInt(v, 10); return Number.isInteger(n) ? n : null; };
 
 // whitelist interna do grupo (mesma lista do sql/57 e do modulo de credito)
@@ -921,6 +922,183 @@ export default async function pagamentosRoutes(app) {
   });
 
   // [04/12/2026] Fornecedor aleatorio para o exemplo da tela de Ajuda: terceiro, com saldo, compras e pagamentos
+  // =========================================================================================================
+  // [29/12/2026 macbook] PAINEL DE ORCAMENTO (devolutiva da Quality de 15/12, topico 3). Fontes, medidas na base em 29/12:
+  //   ORC_SALDOAUXILIAR (ORG_IN_CODIGO = FILIAL, periodo, dia) -> ORC_SALDOS (movimento do dia por conta x CC x projeto).
+  //   Na conta orcamentaria a VERBA entra no DEBITO (contrapartida 824 no credito) e a APROVACAO de pedido entra no CREDITO:
+  //   orcado = VLDEVEDOR-VLCREDOR · ajuste de verba = AJUSTEVERBAD-C · transferencia = TRANSFD-C · aprovado = APROVADOC-D.
+  //   Realizado contabil/financeiro do modulo esta ZERADO na Quality (ninguem lanca): o REALIZADO vem do contas a pagar
+  //   (FIN_VW_CONTASPAGAR, inclui pagos) rateado por classe financeira (FIN_VW_RATEIOMOVTO) e levado a conta orcamentaria pelo
+  //   de-para ORC_RELACIONA_FINANC (1:1, mesmo reduzido). COMPROMETIDO = aprovacoes de pedido cujo item ainda esta aberto
+  //   (ITP_ST_SITUACAO PA/AA/AO); item PB (recebido) ja virou titulo e conta no realizado - sem dupla contagem.
+  //   ORCADO PADRAO: 15.803 lancamentos de exatamente R$ 1.000.000 por conta/mes (e 36 mil transferencias iguais) sao carga
+  //   ficticia; vem separados (orcado_padrao / transf_padrao) e a tela oculta por padrao. Centro de custo no orcamento tem 2-3 CCs: fora.
+  const MESRE = /^\d{4}-\d{2}$/;
+  const permap = orc => `(SELECT PER_SEQ_IN_CODIGO AS SEQ, PER_IN_CODIGO AS PER, TO_CHAR(MIN(PER_DT_INICIAL),'YYYY-MM') AS MES
+                           FROM MEGA.ORC_PERIODO WHERE ORC_IN_CODIGO = ${orc} AND PER_IN_NIVEL = 2 AND PER_DT_INICIAL IS NOT NULL
+                          GROUP BY PER_SEQ_IN_CODIGO, PER_IN_CODIGO)`;
+  let planoCache = null, planoEm = 0;
+  async function planoOrc() {
+    if (planoCache && Date.now() - planoEm < 3600000) return planoCache;
+    const r = await megaQuery(`SELECT PLA_IN_REDUZIDO AS C, MAX(PLA_ST_DESCRICAO) AS D, MAX(PLA_ST_EXTENSO) AS E, MAX(PLA_CH_NATUREZADC) AS N, MAX(PLA_IN_NIVEL) AS NV FROM MEGA.ORC_PLANO_CONTA GROUP BY PLA_IN_REDUZIDO`);
+    planoCache = new Map(r.map(x => [num(x.C), { descr: x.D, ext: x.E || '', nat: x.N, nivel: num(x.NV) }])); planoEm = Date.now();
+    return planoCache;
+  }
+  // grupo 12 = SAIDA DE RECURSOS (despesas, o que o contas a pagar realiza). 11 = ENTRADA DE RECURSOS (receitas e deducoes), 13 = COMPENSACOES.
+  const grupoDe = ext => (ext || '').slice(0, 2);
+  const GRUPOS = { 11: 'Entrada de recursos', 12: 'Saída de recursos', 13: 'Compensações', 9: 'Não utilizada', 98: 'Não utilizada', 99: 'Não utilizada' };
+  let orcCache = null, orcCacheEm = 0;
+  async function listaOrcamentos() {
+    if (orcCache && Date.now() - orcCacheEm < 3600000) return orcCache;
+    const r = await megaQuery(`SELECT ORC_IN_CODIGO AS COD, MAX(ORC_ST_DESCRICAO) AS NOME, TO_CHAR(MIN(ORC_DT_VALIDADEINI),'YYYY-MM-DD') AS INI, TO_CHAR(MAX(ORC_DT_VALIDADEFIN),'YYYY-MM-DD') AS FIM,
+                                 (SELECT COUNT(*) FROM MEGA.ORC_LANCAMENTO L WHERE L.ORC_IN_CODIGO = O.ORC_IN_CODIGO AND L.PDC_IN_CODIGO IS NOT NULL) AS QT_PED
+                            FROM MEGA.ORC_ORCAMENTO O GROUP BY ORC_IN_CODIGO ORDER BY ORC_IN_CODIGO`);
+    orcCache = r.map(x => ({ cod: num(x.COD), nome: x.NOME, ini: x.INI, fim: x.FIM, qt_pedidos: num(x.QT_PED) })); orcCacheEm = Date.now();
+    return orcCache;
+  }
+  function filtroOrc(qs = {}) {
+    const ano = new Date().getFullYear();
+    const orc = qsafeN(qs.orc) ?? 1;
+    const de = MESRE.test(qs.de || '') ? qs.de : `${ano}-01`, ate = MESRE.test(qs.ate || '') ? qs.ate : `${ano}-12`;
+    const fils = [...new Set(String(qs.fil || '').split(',').map(qsafeN).filter(n => n != null))].slice(0, 200);
+    return { orc, de: de <= ate ? de : ate, ate: de <= ate ? ate : de, fils, so_ajuste: qs.ajuste === 'S', ocultar_padrao: qs.padrao !== 'S', todos_grupos: qs.todos === 'S' };
+  }
+  const wFilA = f => f.fils.length ? `AND a.ORG_IN_CODIGO IN (${f.fils.join(',')})` : '';
+  const wFilIt = f => f.fils.length ? `AND it.FIL_IN_CODIGO IN (${f.fils.join(',')})` : '';
+  const wFilC = f => f.fils.length ? `AND C.FIL_IN_CODIGO IN (${f.fils.join(',')})` : '';
+  const wDtC = f => `C.MOV_DT_DATADOCTO >= TO_DATE('${f.de}-01','YYYY-MM-DD') AND C.MOV_DT_DATADOCTO < ADD_MONTHS(TO_DATE('${f.ate}-01','YYYY-MM-DD'), 1) AND NVL(C.TPD_ST_CODIGO,'#') NOT IN ('PREVPDC','PREV')`;
+  const DEPARA = `MEGA.ORC_RELACIONA_FINANC rf`;
+  const wDepara = `rf.FIN_CLA_TAB_IN_CODIGO (+) = R.CLA_TAB_IN_CODIGO AND rf.FIN_CLA_PAD_IN_CODIGO (+) = R.CLA_PAD_IN_CODIGO AND rf.FIN_CLA_IDE_ST_CODIGO (+) = R.CLA_IDE_ST_CODIGO AND rf.FIN_CLA_IN_REDUZIDO (+) = R.CLA_IN_REDUZIDO`;
+
+  app.get('/pagamentos/orcamento', guard, async (req) => {
+    const f = filtroOrc(req.query);
+    const PM = permap(f.orc);
+    const [orcs, mesesR, saldR, compR, realR, plano] = await Promise.all([
+      listaOrcamentos(),
+      megaQuery(`SELECT MES, PER FROM ${PM} ORDER BY MES`),
+      megaQuery(`
+        SELECT s.PLA_IN_REDUZIDO AS CONTA, MAX(p.PLA_ST_DESCRICAO) AS DESCR, MAX(p.PLA_IN_NIVEL) AS NIVEL,
+               SUM(s.SLD_RE_VLDEVEDOR - s.SLD_RE_VLCREDOR) AS ORCADO,
+               SUM(CASE WHEN s.SLD_RE_VLDEVEDOR = 1000000 THEN s.SLD_RE_VLDEVEDOR WHEN s.SLD_RE_VLDEVEDOR >= 1000000000 THEN s.SLD_RE_VLDEVEDOR
+                        WHEN REGEXP_LIKE(NVL(p.PLA_ST_EXTENSO,'x'),'^[0-9]+$') THEN CASE WHEN s.SLD_RE_VLDEVEDOR = TO_NUMBER(p.PLA_ST_EXTENSO) THEN s.SLD_RE_VLDEVEDOR ELSE 0 END ELSE 0 END)
+             - SUM(CASE WHEN s.SLD_RE_VLCREDOR = 1000000 OR s.SLD_RE_VLCREDOR >= 1000000000 THEN s.SLD_RE_VLCREDOR ELSE 0 END) AS ORCADO_PADRAO,
+               MAX(p.PLA_ST_EXTENSO) AS EXT,
+               SUM(s.SLD_RE_AJUSTEVERBAD - s.SLD_RE_AJUSTEVERBAC) AS AJUSTE,
+               SUM(s.SLD_RE_TRANSFD - s.SLD_RE_TRANSFC) AS TRANSF,
+               SUM(CASE WHEN s.SLD_RE_TRANSFD = 1000000 OR s.SLD_RE_TRANSFD >= 1000000000 THEN s.SLD_RE_TRANSFD ELSE 0 END) - SUM(CASE WHEN s.SLD_RE_TRANSFC = 1000000 OR s.SLD_RE_TRANSFC >= 1000000000 THEN s.SLD_RE_TRANSFC ELSE 0 END) AS TRANSF_PADRAO,
+               SUM(s.SLD_RE_APROVADOC - s.SLD_RE_APROVADOD) AS APROVADO,
+               SUM(s.SLD_RE_RESERVAC - s.SLD_RE_RESERVAD) AS RESERVA,
+               SUM(s.SLD_RE_FINANCC - s.SLD_RE_FINANCD + s.SLD_RE_CONTABILC - s.SLD_RE_CONTABILD) AS REAL_MODULO,
+               COUNT(DISTINCT a.ORG_IN_CODIGO) AS QT_FIL, COUNT(DISTINCT CASE WHEN s.SLD_RE_VLDEVEDOR > 0 THEN a.PER_IN_CODIGO END) AS QT_MESES
+          FROM MEGA.ORC_SALDOAUXILIAR a, MEGA.ORC_SALDOS s, ${PM} pm, MEGA.ORC_PLANO_CONTA p
+         WHERE s.SAUX_IN_NUMERO = a.SAUX_IN_NUMERO AND a.ORC_IN_CODIGO = ${f.orc}
+           AND pm.SEQ = a.PER_SEQ_IN_CODIGO AND pm.PER = a.PER_IN_CODIGO AND pm.MES BETWEEN '${f.de}' AND '${f.ate}' ${wFilA(f)}
+           AND p.PLA_TAB_IN_CODIGO (+) = s.PLA_TAB_IN_CODIGO AND p.PLA_PAD_IN_CODIGO (+) = s.PLA_PAD_IN_CODIGO
+           AND p.PLA_IDE_ST_CODIGO (+) = s.PLA_IDE_ST_CODIGO AND p.PLA_IN_REDUZIDO (+) = s.PLA_IN_REDUZIDO
+           AND NVL(p.PLA_ST_DESCRICAO,'x') NOT LIKE 'CONTRA PARTIDA%'
+         GROUP BY s.PLA_IN_REDUZIDO`),
+      megaQuery(`
+        SELECT it.CRE_IN_REDUZIDO AS CONTA, SUM(it.ITE_RE_VALOR) AS VL, COUNT(*) AS QT, COUNT(DISTINCT l.ORG_IN_CODIGO || '-' || l.PDC_IN_CODIGO) AS PEDIDOS
+          FROM MEGA.ORC_LANCAMENTO l, MEGA.ORC_ITEM_LANCAMENTO it, ${PM} pm, MEGA.EST_ITENSPEDCOMPRA ip
+         WHERE l.ORC_IN_CODIGO = ${f.orc} AND l.LAN_CH_TIPOORC = 'A' AND l.PDC_IN_CODIGO IS NOT NULL
+           AND it.ORG_IN_CODIGO = l.ORG_IN_CODIGO AND it.LAN_TAB_IN_CODIGO = l.LAN_TAB_IN_CODIGO AND it.LAN_SEQ_IN_CODIGO = l.LAN_SEQ_IN_CODIGO AND it.LAN_IN_CODIGO = l.LAN_IN_CODIGO
+           AND pm.SEQ = l.PER_SEQ_IN_CODIGO AND pm.PER = l.PER_IN_CODIGO AND pm.MES BETWEEN '${f.de}' AND '${f.ate}' ${wFilIt(f)}
+           AND ip.ORG_IN_CODIGO = l.ORG_IN_CODIGO AND ip.SER_TAB_IN_CODIGO = l.SER_TAB_IN_CODIGO AND ip.SER_IN_SEQUENCIA = l.SER_IN_SEQUENCIA
+           AND ip.PDC_IN_CODIGO = l.PDC_IN_CODIGO AND ip.ITP_IN_SEQUENCIA = l.ITP_IN_SEQUENCIA AND ip.ITP_ST_SITUACAO IN ('PA','AA','AO')
+         GROUP BY it.CRE_IN_REDUZIDO`),
+      // realizado por conta + titulos sem classe (-2) numa passada so (a versao com NOT EXISTS separado custava mais 7 s)
+      megaQuery(`
+        SELECT CASE WHEN R.MOV_IN_NUMLANCTO IS NULL THEN -2 ELSE NVL(rf.ORC_PLA_IN_REDUZIDO, -1) END AS CONTA, MAX(R.CLA_ST_DESCRICAO) AS CLASSE_DESCR,
+               SUM(CASE WHEN R.MOV_IN_NUMLANCTO IS NULL THEN C.MOV_RE_VALOR ELSE R.PRO_RE_VALOR END) AS VL, COUNT(DISTINCT C.MOV_IN_NUMLANCTO) AS QT
+          FROM MEGA.FIN_VW_CONTASPAGAR C, MEGA.FIN_VW_RATEIOMOVTO R, ${DEPARA}
+         WHERE R.MOV_IN_NUMLANCTO (+) = C.MOV_IN_NUMLANCTO AND ${wDepara} AND ${wDtC(f)} ${wFilC(f)}
+         GROUP BY CASE WHEN R.MOV_IN_NUMLANCTO IS NULL THEN -2 ELSE NVL(rf.ORC_PLA_IN_REDUZIDO, -1) END`),
+      planoOrc()
+    ]);
+    const contas = new Map();
+    const get = (c, descr) => { const k = num(c); if (!contas.has(k)) contas.set(k, { conta: k, descr: descr || plano.get(k)?.descr || (k === -1 ? '(títulos com classe sem de-para para o orçamento)' : `Conta ${k}`), ext: plano.get(k)?.ext || '', orcado: 0, orcado_padrao: 0, ajuste: 0, transf: 0, transf_padrao: 0, aprovado: 0, reserva: 0, real_modulo: 0, comprometido: 0, qt_pedidos: 0, qt_itens: 0, realizado: 0, qt_titulos: 0, qt_fil: 0, qt_meses: 0 }); return contas.get(k); };
+    for (const r of saldR) { const x = get(r.CONTA, r.DESCR); x.orcado += num(r.ORCADO); x.orcado_padrao += num(r.ORCADO_PADRAO); x.ajuste += num(r.AJUSTE); x.transf += num(r.TRANSF); x.transf_padrao += num(r.TRANSF_PADRAO); x.aprovado += num(r.APROVADO); x.reserva += num(r.RESERVA); x.real_modulo += num(r.REAL_MODULO); x.qt_fil = num(r.QT_FIL); x.qt_meses = num(r.QT_MESES); }
+    for (const r of compR) { const x = get(r.CONTA); x.comprometido += num(r.VL); x.qt_itens += num(r.QT); x.qt_pedidos += num(r.PEDIDOS); }
+    const semR = realR.find(r => num(r.CONTA) === -2);
+    for (const r of realR) { if (num(r.CONTA) === -2) continue; const x = get(r.CONTA); if (/^Conta \d/.test(x.descr)) x.descr = r.CLASSE_DESCR || x.descr; x.realizado += num(r.VL); x.qt_titulos += num(r.QT); }
+    const linhas = [...contas.values()].map(x => {
+      const orc = f.ocultar_padrao ? x.orcado - x.orcado_padrao : x.orcado;
+      const trf = f.ocultar_padrao ? x.transf - x.transf_padrao : x.transf;
+      const final = orc + x.ajuste + trf, usado = x.comprometido + x.realizado;
+      return { ...x, grupo: grupoDe(x.ext), grupo_nome: GRUPOS[grupoDe(x.ext)] || (x.ext ? `Grupo ${grupoDe(x.ext)}` : '—'), orcado_exibido: orc, transf_exibida: trf, orcado_final: final, usado, saldo: final - usado,
+               pct_usado: final > 0 ? Math.round(usado / final * 1000) / 10 : null, pct_comprometido: final > 0 ? Math.round(x.comprometido / final * 1000) / 10 : null,
+               tem_ajuste: Math.abs(x.ajuste) > 0.005, padrao: x.orcado_padrao > 0 && Math.abs(x.orcado - x.orcado_padrao) < 0.005 };
+    }).filter(x => f.todos_grupos || x.conta === -1 || grupoDe(x.ext) === '12')
+      .filter(x => !f.so_ajuste || x.tem_ajuste)
+      .filter(x => Math.abs(x.orcado_final) > 0.005 || x.usado > 0.005 || x.comprometido > 0.005)
+      .sort((a, b) => b.orcado_final - a.orcado_final);
+    const soma = k => linhas.reduce((s, x) => s + num(x[k]), 0);
+    const tot = { orcado: soma('orcado_exibido'), ajuste: soma('ajuste'), transf: soma('transf_exibida'), orcado_final: soma('orcado_final'), comprometido: soma('comprometido'), realizado: soma('realizado'), usado: soma('usado'), saldo: soma('saldo'),
+                  orcado_padrao_oculto: f.ocultar_padrao ? [...contas.values()].reduce((s, x) => s + x.orcado_padrao + x.transf_padrao, 0) : 0,
+                  qt_contas: linhas.length, qt_pedidos: soma('qt_pedidos'), qt_titulos: soma('qt_titulos'), sem_rateio_vl: num(semR?.VL), sem_rateio_qt: num(semR?.QT),
+                  fora_grupo12: f.todos_grupos ? 0 : [...contas.values()].filter(x => grupoDe(x.ext) !== '12' && x.conta !== -1).reduce((s, x) => s + x.realizado + x.comprometido, 0) };
+    tot.pct_usado = tot.orcado_final > 0 ? Math.round(tot.usado / tot.orcado_final * 1000) / 10 : null;
+    const estouradas = linhas.filter(x => x.orcado_final > 0 && x.saldo < 0).sort((a, b) => a.saldo - b.saldo);
+    const semVerba = linhas.filter(x => x.orcado_final <= 0.005 && x.usado > 0);
+    const orcNome = orcs.find(o => o.cod === f.orc)?.nome || `Orçamento ${f.orc}`;
+    const mes = m => { const [a, b] = m.split('-'); return `${b}/${a}`; };
+    const resumo = [];
+    resumo.push(`${orcNome}, ${mes(f.de)} a ${mes(f.ate)}, ${f.fils.length ? `filial ${f.fils.join(', ')}` : 'todas as filiais'}: verba de ${fmtR(tot.orcado_final)} em ${tot.qt_contas} contas (${fmtR(tot.orcado)} orçado${Math.abs(tot.ajuste) > 0.005 ? `, ${fmtR(tot.ajuste)} de ajuste de verba` : ''}${Math.abs(tot.transf) > 0.005 ? `, ${fmtR(tot.transf)} de transferências` : ''}). Comprometido em pedidos ainda abertos: ${fmtR(tot.comprometido)} (${fmtN(tot.qt_pedidos)} pedidos). Realizado em títulos do contas a pagar emitidos no período: ${fmtR(tot.realizado)} (${fmtN(tot.qt_titulos)} títulos). Saldo disponível: ${fmtR(tot.saldo)}${tot.pct_usado != null ? ` — ${tot.pct_usado}% da verba já usada ou comprometida` : ''}.`);
+    if (estouradas.length) resumo.push(`${estouradas.length} conta(s) já passaram da verba: ${estouradas.slice(0, 3).map(x => `${x.descr} (${fmtR(-x.saldo)} além)`).join('; ')}${estouradas.length > 3 ? ' e outras' : ''}.`);
+    if (semVerba.length) resumo.push(`${semVerba.length} conta(s) têm gasto ou pedido sem nenhuma verba no período (${fmtR(semVerba.reduce((s, x) => s + x.usado, 0))}); aparecem com saldo negativo e sem percentual.`);
+    if (tot.orcado_padrao_oculto > 0) resumo.push(`Ficaram ocultos ${fmtR(tot.orcado_padrao_oculto)} de verba-padrão ou implausível (lançamentos de exatamente R$ 1.000.000 por conta e mês, valores acima de R$ 1 bilhão e verbas gravadas com o próprio código da conta, como a 469 na filial 800). Marque "mostrar verba padrão/implausível" para somar.`);
+    if (!f.todos_grupos) resumo.push(`Só contas do grupo 12 (Saída de recursos). As contas de Entrada de recursos e Compensações${tot.fora_grupo12 > 0 ? ` (${fmtR(tot.fora_grupo12)} de títulos e pedidos no período)` : ''} entram com "incluir entradas e compensações".`);
+    if (tot.sem_rateio_vl > 0) resumo.push(`${fmtN(tot.sem_rateio_qt)} título(s) do período (${fmtR(tot.sem_rateio_vl)}) não têm classe financeira e por isso não entram no realizado de nenhuma conta.`);
+    resumo.push(`Como ler: orçado, ajuste e transferência vêm do módulo orçamentário do Mega; comprometido são as aprovações de pedido de compra cujo item ainda não foi recebido; realizado são os títulos do contas a pagar (menos previsões) por classe financeira. Clique na conta para ver os pedidos e os títulos.`);
+    return { filtro: f, orcamentos: orcs, meses: mesesR.map(r => r.MES), resumo, totais: tot, contas: linhas };
+  });
+
+  // explosao de uma conta: pedidos em aberto (comprometido) e titulos do periodo (realizado)
+  app.get('/pagamentos/orcamento/conta', guard, async (req) => {
+    const f = filtroOrc(req.query);
+    const conta = qsafeN(req.query.conta);
+    if (conta == null) throw Object.assign(new Error('conta invalida'), { statusCode: 400 });
+    const PM = permap(f.orc), LIM = 3000;
+    const [pedR, titR] = await Promise.all([
+      megaQuery(`
+        SELECT * FROM (
+          SELECT l.ORG_IN_CODIGO AS ORG, l.PDC_IN_CODIGO AS PEDIDO, l.ITP_IN_SEQUENCIA AS ITEM, it.FIL_IN_CODIGO AS FIL, pm.MES,
+                 TO_CHAR(pc.PDC_DT_EMISSAO,'YYYY-MM-DD') AS EMISSAO, pc.PDC_ST_SITUACAO AS SIT_PED, ip.ITP_ST_SITUACAO AS SIT_ITEM,
+                 pc.AGN_IN_CODIGO AS AGN, ${NOME} AS FORN, ip.PRO_IN_CODIGO AS PRODUTO, SUBSTR(pr.PRO_ST_DESCRICAO,1,60) AS PRODUTO_DESCR,
+                 ip.ITP_RE_QUANTIDADE AS QTD, it.ITE_RE_VALOR AS VALOR, pc.PDC_RE_TOTALPEDIDO AS TOTAL_PEDIDO
+            FROM MEGA.ORC_LANCAMENTO l, MEGA.ORC_ITEM_LANCAMENTO it, ${PM} pm, MEGA.EST_ITENSPEDCOMPRA ip, MEGA.EST_PEDCOMPRAS pc, MEGA.GLO_AGENTES G, MEGA.EST_PRODUTOS pr
+           WHERE l.ORC_IN_CODIGO = ${f.orc} AND l.LAN_CH_TIPOORC = 'A' AND l.PDC_IN_CODIGO IS NOT NULL
+             AND it.ORG_IN_CODIGO = l.ORG_IN_CODIGO AND it.LAN_TAB_IN_CODIGO = l.LAN_TAB_IN_CODIGO AND it.LAN_SEQ_IN_CODIGO = l.LAN_SEQ_IN_CODIGO AND it.LAN_IN_CODIGO = l.LAN_IN_CODIGO
+             AND it.CRE_IN_REDUZIDO = ${conta}
+             AND pm.SEQ = l.PER_SEQ_IN_CODIGO AND pm.PER = l.PER_IN_CODIGO AND pm.MES BETWEEN '${f.de}' AND '${f.ate}' ${wFilIt(f)}
+             AND ip.ORG_IN_CODIGO = l.ORG_IN_CODIGO AND ip.SER_TAB_IN_CODIGO = l.SER_TAB_IN_CODIGO AND ip.SER_IN_SEQUENCIA = l.SER_IN_SEQUENCIA
+             AND ip.PDC_IN_CODIGO = l.PDC_IN_CODIGO AND ip.ITP_IN_SEQUENCIA = l.ITP_IN_SEQUENCIA AND ip.ITP_ST_SITUACAO IN ('PA','AA','AO')
+             AND pc.ORG_IN_CODIGO (+) = l.ORG_IN_CODIGO AND pc.SER_TAB_IN_CODIGO (+) = l.SER_TAB_IN_CODIGO AND pc.SER_IN_SEQUENCIA (+) = l.SER_IN_SEQUENCIA AND pc.PDC_IN_CODIGO (+) = l.PDC_IN_CODIGO
+             AND G.AGN_TAB_IN_CODIGO (+) = pc.AGN_TAB_IN_CODIGO AND G.AGN_PAD_IN_CODIGO (+) = pc.AGN_PAD_IN_CODIGO AND G.AGN_IN_CODIGO (+) = pc.AGN_IN_CODIGO
+             AND pr.PRO_TAB_IN_CODIGO (+) = ip.PRO_TAB_IN_CODIGO AND pr.PRO_PAD_IN_CODIGO (+) = ip.PRO_PAD_IN_CODIGO AND pr.PRO_IN_CODIGO (+) = ip.PRO_IN_CODIGO
+           ORDER BY pc.PDC_DT_EMISSAO DESC, l.PDC_IN_CODIGO DESC, l.ITP_IN_SEQUENCIA
+        ) WHERE ROWNUM <= ${LIM}`),
+      megaQuery(`
+        SELECT * FROM (
+          SELECT C.MOV_IN_NUMLANCTO AS LANCTO, C.FIL_IN_CODIGO AS FIL, C.MOV_ST_DOCUMENTO AS DOC, C.MOV_ST_PARCELA AS PARC, C.TPD_ST_CODIGO AS TPD,
+                 C.AGN_IN_CODIGO AS AGN, ${NOME} AS FORN, TO_CHAR(C.MOV_DT_DATADOCTO,'YYYY-MM-DD') AS EMISSAO, TO_CHAR(NVL(C.MOV_DT_PRORROGADO,C.MOV_DT_VENCTO),'YYYY-MM-DD') AS VENCTO,
+                 C.MOV_RE_VALOR AS VALOR, R.PRO_RE_VALOR AS VALOR_CLASSE, C.SALDO_EM_ABERTO AS SALDO, R.CLA_IN_REDUZIDO AS CLASSE, SUBSTR(R.CLA_ST_DESCRICAO,1,50) AS CLASSE_DESCR,
+                 SUBSTR(R.CUS_ST_DESCRICAO,1,40) AS CCUSTO, SUBSTR(C.MOV_ST_COMPLHIST,1,100) AS HIST
+            FROM MEGA.FIN_VW_CONTASPAGAR C, MEGA.FIN_VW_RATEIOMOVTO R, ${DEPARA}, MEGA.GLO_AGENTES G
+           WHERE R.MOV_IN_NUMLANCTO = C.MOV_IN_NUMLANCTO AND ${wDepara} AND NVL(rf.ORC_PLA_IN_REDUZIDO, -1) = ${conta} AND ${wDtC(f)} ${wFilC(f)}
+             AND G.AGN_IN_CODIGO (+) = C.AGN_IN_CODIGO
+           ORDER BY C.MOV_DT_DATADOCTO DESC, C.MOV_IN_NUMLANCTO DESC
+        ) WHERE ROWNUM <= ${LIM}`)
+    ]);
+    return {
+      conta, filtro: f, limite: LIM,
+      pedidos: pedR.map(r => ({ org: num(r.ORG), pedido: num(r.PEDIDO), item: num(r.ITEM), fil_id: num(r.FIL), mes: r.MES, emissao: r.EMISSAO, sit_pedido: r.SIT_PED, sit_item: r.SIT_ITEM,
+        agn_id: num(r.AGN), fornecedor: r.FORN || `Fornecedor ${r.AGN}`, produto: r.PRODUTO ? num(r.PRODUTO) : null, produto_descr: r.PRODUTO_DESCR || '', qtd: num(r.QTD), valor: num(r.VALOR), total_pedido: num(r.TOTAL_PEDIDO) })),
+      titulos: titR.map(r => ({ lancto: num(r.LANCTO), fil_id: num(r.FIL), documento: r.DOC, parcela: r.PARC, tipo: r.TPD, agn_id: num(r.AGN), fornecedor: r.FORN || `Fornecedor ${r.AGN}`,
+        emissao: r.EMISSAO, vencto: r.VENCTO, valor: num(r.VALOR), valor_classe: num(r.VALOR_CLASSE), saldo: num(r.SALDO), classe: r.CLASSE != null ? num(r.CLASSE) : null, classe_descr: r.CLASSE_DESCR || '', ccusto: r.CCUSTO || '', hist: r.HIST || '' }))
+    };
+  });
+
   app.get('/pagamentos/exemplo', guard, async () => {
     const rows = await megaQuery(`
       SELECT * FROM (

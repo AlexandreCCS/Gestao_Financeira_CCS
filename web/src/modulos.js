@@ -143,6 +143,7 @@ export const MODULOS = {
       { rota: '/pagamentos/painel',   label: 'Painel Executivo' },
       { rota: '/pagamentos/carteira', label: 'Carteira de Fornecedores' },
       { rota: '/pagamentos/pagos',    label: 'Painel de Pagamentos' },
+      { rota: '/pagamentos/orcamento', label: 'Painel de Orçamento' },   // [29/12/2026 macbook]
     ],
   },
 };

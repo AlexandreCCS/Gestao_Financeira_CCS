@@ -14,6 +14,7 @@ export const MODULOS = {
     rota:  '/bi/faturamento',
     submenus: [
       { rota: '/bi/faturamento', label: 'Faturamento' },
+      { rota: '/bi/faturamento-diario', label: 'Faturamento diário' },   // [29/12/2026 macbook]
     ],
   },
   SALDOS:      { rota: '/saldos-banco', label: 'Saldos Bancários' },

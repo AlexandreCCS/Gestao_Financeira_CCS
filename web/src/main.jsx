@@ -24,6 +24,7 @@ import ParametrosFornecedor from './pages/pagamentos/ParametrosFornecedor.jsx';
 import AjudaPagamentos from './pages/pagamentos/Ajuda.jsx';
 import PainelPagamentosPeriodo from './pages/pagamentos/PainelPagamentosPeriodo.jsx';   // [11/12/2026 macmini] Painel de Pagamentos
 import PainelOrcamento from './pages/pagamentos/PainelOrcamento.jsx';   // [29/12/2026 macbook] Painel de Orcamento
+import FaturamentoDiario from './pages/bi/FaturamentoDiario.jsx';   // [29/12/2026 macbook] BI Fechamento > Faturamento diario
 // [10/07/2026 - Alexandre Carvalho] modulo Liberacao de Data de Baixa
 import LiberacaoBaixa from './pages/LiberacaoBaixa.jsx';
 import LiberacaoExcAlt from './pages/LiberacaoExcAlt.jsx';
@@ -141,6 +142,7 @@ createRoot(document.getElementById('root')).render(
       <Route path="/frete/aprovacao" element={<Protect modulo="FRETE"><AprovacaoFrete /></Protect>} />
       {/* [23/09/2026 - Alexandre Carvalho] BI Fechamento do grupo */}
       <Route path="/bi/faturamento" element={<Protect modulo="BI_FECHAMENTO"><BiFaturamento /></Protect>} />
+      <Route path="/bi/faturamento-diario" element={<Protect modulo="BI_FECHAMENTO"><FaturamentoDiario /></Protect>} />
       {/* [02/12/2026 - Alexandre Carvalho] modulo Cheques: permissao propria CHEQUES (sql/52) */}
       <Route path="/cheques"        element={<Protect modulo="CHEQUES"><Cheques /></Protect>} />
       <Route path="/cheques/painel" element={<Protect modulo="CHEQUES"><PainelCheques /></Protect>} />

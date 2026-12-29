@@ -90,6 +90,8 @@ export const api = {
   biFaturamentoLinha: (ini, fim, linha = '', segmento = '') =>
     req(`/bi/faturamento/linha?ini=${ini}&fim=${fim}${linha ? `&linha=${encodeURIComponent(linha)}` : ''}${segmento ? `&segmento=${segmento}` : ''}`),
   biEmpresas: () => req('/bi/empresas'),
+  // [29/12/2026 macbook] Faturamento diario (notas + cargas) - devolutiva Quality 15/12, topico 4
+  biFatDiario: (qs) => req(`/bi/fatdiario?${qs}`),
 
   // fluxo de caixa
   fluxoCaixa: (data_ini, data_fim, periodo, fil = 0) =>

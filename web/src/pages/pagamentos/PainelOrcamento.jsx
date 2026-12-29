@@ -75,9 +75,9 @@ export default function PainelOrcamento() {
       </div>
 
       <div className="card p-3 flex flex-wrap items-center gap-3 text-xs">
-        <select className="bg-ink-800 text-gray-300 rounded px-2 py-1" value={orc} onChange={e => setOrc(Number(e.target.value))} title="Orçamento cadastrado no Mega">
-          {(r?.orcamentos || [{ cod: 1, nome: 'Orçamento 2026' }]).map(o => <option key={o.cod} value={o.cod}>{o.nome}{o.qt_pedidos ? '' : ' (sem pedidos)'}</option>)}
-        </select>
+        {/* [29/12/2026] so orcamentos com movimento (o "Orçamento 2027" existe no Mega mas esta vazio); com um so, vira rotulo */}
+        {(() => { const ativos = (r?.orcamentos || []).filter(o => o.qt_pedidos > 0); if (ativos.length <= 1) return <span className="bg-ink-800 text-gray-300 rounded px-3 py-1" title="Orçamento cadastrado no Mega com movimento">{ativos[0]?.nome || 'Orçamento 2026'}</span>;
+          return <select className="bg-ink-800 text-gray-300 rounded px-2 py-1" value={orc} onChange={e => setOrc(Number(e.target.value))} title="Orçamento cadastrado no Mega">{ativos.map(o => <option key={o.cod} value={o.cod}>{o.nome}</option>)}</select>; })()}
         <SeletorPeriodos periodos={periodos} sel={persSel} onChange={setPers} rotulo={rotuloPer} />
         <SeletorFiliais sel={fil} onChange={setFil} />
         <label className="flex items-center gap-1.5 text-gray-300 cursor-pointer" title="Mostra só as contas que receberam ajuste de verba no período"><input type="checkbox" checked={soAjuste} onChange={e => setSoAjuste(e.target.checked)} /> só contas com ajuste de verba</label>

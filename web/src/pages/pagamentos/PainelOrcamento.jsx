@@ -9,6 +9,7 @@ import { PiggyBank, FileSpreadsheet, RefreshCw, Search, X } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { api } from '../../api/client';
 import { SeletorFiliais, rotuloFiliais, useFiliais, btnSeg } from './FiltroBI.jsx';
+import { useRef } from 'react';
 import { ResumoExecutivo } from './ModalAnalitico.jsx';
 import ModalTitulo from './ModalTitulo.jsx';
 import { useOrdena } from './ordena.jsx';
@@ -17,6 +18,7 @@ import { filtraBusca } from '../../utils/busca.js';
 const fmt = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmtK = v => { const n = Number(v || 0); const a = Math.abs(n); return a >= 1e6 ? `${(n / 1e6).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} mi` : a >= 1e3 ? `${(n / 1e3).toLocaleString('pt-BR', { maximumFractionDigits: 0 })} mil` : fmt(n); };
 const fmtN = v => Number(v || 0).toLocaleString('pt-BR');
+const fmtV = v => Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });   // sem "R$": a grade estava estourando
 const dBR = d => (d ? d.split('-').reverse().join('/') : '—');
 const mesBR = m => (m ? `${m.slice(5, 7)}/${m.slice(0, 4)}` : '—');
 const SIT = { AA: 'em aprovação', PA: 'aberto', AO: 'aberto (parcial)', PB: 'baixado', PC: 'cancelado', PR: 'reprovado', PE: 'encerrado' };
@@ -24,8 +26,7 @@ const SIT = { AA: 'em aprovação', PA: 'aberto', AO: 'aberto (parcial)', PB: 'b
 export default function PainelOrcamento() {
   const ano = new Date().getFullYear();
   const [orc, setOrc] = useState(1);
-  const [de, setDe] = useState(`${ano}-01`);
-  const [ate, setAte] = useState(`${ano}-12`);
+  const [pers, setPers] = useState([]);        // codigos de periodo do Mega escolhidos; vazio = ano corrente (padrao da API)
   const [fil, setFil] = useState([]);
   const [soAjuste, setSoAjuste] = useState(false);
   const [mostrarPadrao, setMostrarPadrao] = useState(false);
@@ -36,12 +37,15 @@ export default function PainelOrcamento() {
   const filiais = useFiliais();
 
   const qs = useMemo(() => {
-    const p = new URLSearchParams({ orc: String(orc), de, ate, ajuste: soAjuste ? 'S' : 'N', padrao: mostrarPadrao ? 'S' : 'N', todos: todosGrupos ? 'S' : 'N' });
+    const p = new URLSearchParams({ orc: String(orc), ajuste: soAjuste ? 'S' : 'N', padrao: mostrarPadrao ? 'S' : 'N', todos: todosGrupos ? 'S' : 'N' });
+    if (pers.length) p.set('per', pers.join(','));
     if (fil.length) p.set('fil', fil.join(','));
     return p.toString();
-  }, [orc, de, ate, fil, soAjuste, mostrarPadrao, todosGrupos]);
+  }, [orc, pers, fil, soAjuste, mostrarPadrao, todosGrupos]);
+  const periodos = r?.periodos || [];
+  const persSel = pers.length ? pers : (r?.filtro?.pers_sel || []);
+  const rotuloPer = (() => { const sel = periodos.filter(p => persSel.includes(p.per)); if (!periodos.length) return 'carregando…'; if (!sel.length) return 'nenhum'; if (sel.length === 1) return sel[0].descr; if (sel.length <= 2) return sel.map(p => p.descr).join(', '); return `${sel[0].descr} a ${sel[sel.length - 1].descr} (${sel.length})`; })();
   function carregar() {
-    if (!de || !ate) return;
     setBusy(true); setErro('');
     api.pagOrcamento(qs).then(setR).catch(e => { setErro(e.message || 'Erro ao carregar o orçamento'); setR(null); }).finally(() => setBusy(false));
   }
@@ -58,13 +62,13 @@ export default function PainelOrcamento() {
       'Orçado padrão (R$ 1 mi/mês)': x.orcado_padrao, 'Filiais': x.qt_fil, 'Meses com verba': x.qt_meses }));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dados), 'Orçamento');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Orçamento', r.orcamentos.find(o => o.cod === orc)?.nome || orc], ['Período', `${mesBR(de)} a ${mesBR(ate)}`], ['Empresas', rotuloFiliais(fil, filiais)],
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([['Orçamento', r.orcamentos.find(o => o.cod === orc)?.nome || orc], ['Períodos', periodos.filter(p => persSel.includes(p.per)).map(p => p.descr).join(', ')], ['Empresas', rotuloFiliais(fil, filiais)],
       ['Só contas com ajuste', soAjuste ? 'sim' : 'não'], ['Verba padrão/implausível', mostrarPadrao ? 'somada' : 'oculta'], ['Grupos', todosGrupos ? 'todos' : 'só 12 Saída de recursos'], ['Gerado em', new Date().toLocaleString('pt-BR')]]), 'Filtro');
-    XLSX.writeFile(wb, `orcamento-${de}-a-${ate}.xlsx`);
+    XLSX.writeFile(wb, `orcamento-${r.filtro.meses_sel?.[0] || ''}-a-${r.filtro.meses_sel?.at(-1) || ''}.xlsx`);
   }
 
   return (
-    <div className="p-6 space-y-5 max-w-7xl mx-auto">
+    <div className="p-6 space-y-5 max-w-[1700px] mx-auto">
       <div>
         <h1 className="text-xl font-bold text-prim-400 flex items-center gap-2"><PiggyBank size={20} /> Inteligência de Pagamentos · Painel de Orçamento</h1>
         <p className="text-sm text-gray-400">Verba do módulo orçamentário do Mega por conta (classe financeira), contra o que já está <b>comprometido</b> em pedidos de compra abertos e o que foi <b>realizado</b> em títulos do contas a pagar no período. Clique na conta para ver os pedidos e os títulos.</p>
@@ -74,10 +78,7 @@ export default function PainelOrcamento() {
         <select className="bg-ink-800 text-gray-300 rounded px-2 py-1" value={orc} onChange={e => setOrc(Number(e.target.value))} title="Orçamento cadastrado no Mega">
           {(r?.orcamentos || [{ cod: 1, nome: 'Orçamento 2026' }]).map(o => <option key={o.cod} value={o.cod}>{o.nome}{o.qt_pedidos ? '' : ' (sem pedidos)'}</option>)}
         </select>
-        <div className="flex items-center gap-1.5 text-gray-400">Período
-          <input type="month" className="bg-ink-800 text-gray-300 rounded px-1.5 py-0.5" value={de} onChange={e => setDe(e.target.value)} /> a
-          <input type="month" className="bg-ink-800 text-gray-300 rounded px-1.5 py-0.5" value={ate} onChange={e => setAte(e.target.value)} />
-        </div>
+        <SeletorPeriodos periodos={periodos} sel={persSel} onChange={setPers} rotulo={rotuloPer} />
         <SeletorFiliais sel={fil} onChange={setFil} />
         <label className="flex items-center gap-1.5 text-gray-300 cursor-pointer" title="Mostra só as contas que receberam ajuste de verba no período"><input type="checkbox" checked={soAjuste} onChange={e => setSoAjuste(e.target.checked)} /> só contas com ajuste de verba</label>
         <label className="flex items-center gap-1.5 text-gray-300 cursor-pointer" title="O módulo tem lançamentos de exatamente R$ 1.000.000 por conta e mês em várias filiais (carga de teste), valores acima de R$ 1 bilhão e verbas gravadas com o próprio código da conta. Por padrão ficam fora do orçado."><input type="checkbox" checked={mostrarPadrao} onChange={e => setMostrarPadrao(e.target.checked)} /> mostrar verba padrão/implausível</label>
@@ -126,49 +127,52 @@ export default function PainelOrcamento() {
           </div>
         </div>
         <div className="overflow-auto max-h-[65vh]">
-          <table className="w-full text-sm">
-            <thead className="bg-ink-900/70 text-gray-400 uppercase text-xs sticky top-0">
+          <table className="w-full min-w-[1180px] text-xs whitespace-nowrap">
+            <thead className="bg-ink-900/70 text-gray-400 uppercase text-[10px] sticky top-0">
               <tr>
-                {th('Conta', 'conta', 'text-left p-2 pl-4')}{th('Descrição', 'descr', 'text-left p-2')}
-                {th('Orçado', 'orcado_exibido', 'text-right p-2')}{th('Ajuste de verba', 'ajuste', 'text-right p-2')}{th('Transf.', 'transf_exibida', 'text-right p-2')}{th('Orçado final', 'orcado_final', 'text-right p-2')}
+                {th('Conta', 'conta', 'text-left p-2 pl-3 w-14')}{th('Descrição', 'descr', 'text-left p-2')}
+                {th('Orçado (R$)', 'orcado_exibido', 'text-right p-2')}{th('Ajuste', 'ajuste', 'text-right p-2', 'ajuste de verba')}{th('Transf.', 'transf_exibida', 'text-right p-2', 'transferências')}{th('Orçado final', 'orcado_final', 'text-right p-2')}
                 {th('Comprometido', 'comprometido', 'text-right p-2', 'pedidos de compra aprovados com item ainda não recebido')}{th('Realizado', 'realizado', 'text-right p-2', 'títulos do contas a pagar emitidos no período, por classe financeira')}
-                {th('Usado %', 'pct_usado', 'text-center p-2 w-[150px]')}{th('Saldo disponível', 'saldo', 'text-right p-2 pr-4')}
+                {th('Usado %', 'pct_usado', 'text-center p-2 w-[120px]')}{th('Saldo disponível', 'saldo', 'text-right p-2 pr-3')}
               </tr>
             </thead>
             <tbody>
               {linhas.map(x => (
                 <tr key={x.conta} className="border-t border-ink-700 hover:bg-ink-800/40 cursor-pointer" onClick={() => setAberta(x)} title="ver os pedidos e os títulos desta conta">
-                  <td className="p-2 pl-4 font-mono text-gray-300">{x.conta > 0 ? x.conta : '—'}</td>
-                  <td className="p-2 text-gray-200">{x.descr}
-                    {x.padrao && <span className="ml-2 text-[9px] px-1 py-0.5 rounded bg-ink-700 text-gray-400" title="só tem verba padrão/implausível (R$ 1 mi/mês, código da conta ou acima de R$ 1 bi)">PADRÃO</span>}
-                    {x.grupo !== '12' && <span className="ml-2 text-[9px] px-1 py-0.5 rounded bg-ink-700 text-gray-400" title="fora de Saída de recursos">{x.grupo_nome}</span>}
-                    {x.tem_ajuste && <span className="ml-2 text-[9px] px-1 py-0.5 rounded bg-indigo-900/60 text-indigo-200" title="recebeu ajuste de verba">AJUSTE</span>}
-                    {x.qt_fil > 1 && <span className="ml-2 text-[10px] text-gray-500">{x.qt_fil} filiais</span>}</td>
-                  <td className="p-2 text-right font-mono text-gray-300">{x.orcado_exibido ? fmt(x.orcado_exibido) : '—'}</td>
-                  <td className={`p-2 text-right font-mono ${x.ajuste ? 'text-indigo-200' : 'text-gray-600'}`}>{x.ajuste ? fmt(x.ajuste) : '—'}</td>
-                  <td className={`p-2 text-right font-mono ${x.transf_exibida ? 'text-gray-300' : 'text-gray-600'}`}>{x.transf_exibida ? fmt(x.transf_exibida) : '—'}</td>
-                  <td className="p-2 text-right font-mono text-gray-100 font-semibold">{fmt(x.orcado_final)}</td>
-                  <td className="p-2 text-right font-mono text-amber-300">{x.comprometido ? <>{fmt(x.comprometido)}<div className="text-[10px] text-gray-500">{fmtN(x.qt_pedidos)} ped.</div></> : '—'}</td>
-                  <td className="p-2 text-right font-mono text-sky-300">{x.realizado ? <>{fmt(x.realizado)}<div className="text-[10px] text-gray-500">{fmtN(x.qt_titulos)} tít.</div></> : '—'}</td>
+                  <td className="p-2 pl-3 font-mono text-gray-300">{x.conta > 0 ? x.conta : '—'}</td>
+                  <td className="p-2 text-gray-200 max-w-[300px]">
+                    <div className="truncate" title={`${x.descr}${x.qt_fil > 1 ? ` · ${x.qt_fil} filiais` : ''}`}>{x.descr}</div>
+                    {(x.padrao || x.grupo !== '12' || x.tem_ajuste || x.qt_fil > 1) && <div className="flex gap-1 mt-0.5">
+                      {x.padrao && <span className="text-[9px] px-1 rounded bg-ink-700 text-gray-400" title="só tem verba padrão/implausível (R$ 1 mi/mês, código da conta ou acima de R$ 1 bi)">PADRÃO</span>}
+                      {x.grupo !== '12' && <span className="text-[9px] px-1 rounded bg-ink-700 text-gray-400" title="fora de Saída de recursos">{x.grupo_nome}</span>}
+                      {x.tem_ajuste && <span className="text-[9px] px-1 rounded bg-indigo-900/60 text-indigo-200" title="recebeu ajuste de verba">AJUSTE</span>}
+                      {x.qt_fil > 1 && <span className="text-[9px] text-gray-500">{x.qt_fil} filiais</span>}</div>}
+                  </td>
+                  <td className="p-2 text-right font-mono text-gray-300">{x.orcado_exibido ? fmtV(x.orcado_exibido) : '—'}</td>
+                  <td className={`p-2 text-right font-mono ${x.ajuste ? 'text-indigo-200' : 'text-gray-600'}`}>{x.ajuste ? fmtV(x.ajuste) : '—'}</td>
+                  <td className={`p-2 text-right font-mono ${x.transf_exibida ? 'text-gray-300' : 'text-gray-600'}`}>{x.transf_exibida ? fmtV(x.transf_exibida) : '—'}</td>
+                  <td className="p-2 text-right font-mono text-gray-100 font-semibold">{fmtV(x.orcado_final)}</td>
+                  <td className="p-2 text-right font-mono text-amber-300">{x.comprometido ? <>{fmtV(x.comprometido)}<div className="text-[9px] text-gray-500 font-sans">{fmtN(x.qt_pedidos)} ped.</div></> : '—'}</td>
+                  <td className="p-2 text-right font-mono text-sky-300">{x.realizado ? <>{fmtV(x.realizado)}<div className="text-[9px] text-gray-500 font-sans">{fmtN(x.qt_titulos)} tít.</div></> : '—'}</td>
                   <td className="p-2">
                     {x.pct_usado != null ? (
                       <div className="flex items-center gap-2">
                         <div className="flex-1 h-2 bg-ink-700 rounded overflow-hidden"><div className={`h-full ${x.pct_usado >= 100 ? 'bg-rose-500' : x.pct_usado >= 80 ? 'bg-amber-500' : 'bg-emerald-500'}`} style={{ width: `${Math.min(100, x.pct_usado)}%` }} /></div>
-                        <span className="text-xs font-mono text-gray-300 w-14 text-right">{x.pct_usado}%</span>
-                      </div>) : <div className="text-center text-xs text-gray-500" title="sem verba no período">sem verba</div>}
+                        <span className="font-mono text-gray-300 w-12 text-right">{x.pct_usado}%</span>
+                      </div>) : <div className="text-center text-gray-500" title="sem verba no período">sem verba</div>}
                   </td>
-                  <td className={`p-2 pr-4 text-right font-mono font-semibold ${x.saldo < 0 ? 'text-rose-300' : 'text-emerald-300'}`}>{fmt(x.saldo)}</td>
+                  <td className={`p-2 pr-3 text-right font-mono font-semibold ${x.saldo < 0 ? 'text-rose-300' : 'text-emerald-300'}`}>{fmtV(x.saldo)}</td>
                 </tr>))}
               {!linhas.length && !busy && <tr><td colSpan={10} className="p-6 text-center text-gray-500">Nenhuma conta para o filtro.</td></tr>}
             </tbody>
             {t && linhas.length > 0 && (
               <tfoot className="bg-ink-900/70 text-xs font-semibold sticky bottom-0">
                 <tr className="border-t border-ink-600">
-                  <td className="p-2 pl-4" colSpan={2}>TOTAL ({fmtN(linhas.length)} contas)</td>
-                  <td className="p-2 text-right font-mono">{fmt(linhas.reduce((s, x) => s + x.orcado_exibido, 0))}</td><td className="p-2 text-right font-mono">{fmt(linhas.reduce((s, x) => s + x.ajuste, 0))}</td>
-                  <td className="p-2 text-right font-mono">{fmt(linhas.reduce((s, x) => s + x.transf_exibida, 0))}</td><td className="p-2 text-right font-mono">{fmt(linhas.reduce((s, x) => s + x.orcado_final, 0))}</td>
-                  <td className="p-2 text-right font-mono text-amber-300">{fmt(linhas.reduce((s, x) => s + x.comprometido, 0))}</td><td className="p-2 text-right font-mono text-sky-300">{fmt(linhas.reduce((s, x) => s + x.realizado, 0))}</td>
-                  <td className="p-2" /><td className="p-2 pr-4 text-right font-mono">{fmt(linhas.reduce((s, x) => s + x.saldo, 0))}</td>
+                  <td className="p-2 pl-3" colSpan={2}>TOTAL ({fmtN(linhas.length)} contas) — valores em R$</td>
+                  <td className="p-2 text-right font-mono">{fmtV(linhas.reduce((s, x) => s + x.orcado_exibido, 0))}</td><td className="p-2 text-right font-mono">{fmtV(linhas.reduce((s, x) => s + x.ajuste, 0))}</td>
+                  <td className="p-2 text-right font-mono">{fmtV(linhas.reduce((s, x) => s + x.transf_exibida, 0))}</td><td className="p-2 text-right font-mono">{fmtV(linhas.reduce((s, x) => s + x.orcado_final, 0))}</td>
+                  <td className="p-2 text-right font-mono text-amber-300">{fmtV(linhas.reduce((s, x) => s + x.comprometido, 0))}</td><td className="p-2 text-right font-mono text-sky-300">{fmtV(linhas.reduce((s, x) => s + x.realizado, 0))}</td>
+                  <td className="p-2" /><td className="p-2 pr-3 text-right font-mono">{fmtV(linhas.reduce((s, x) => s + x.saldo, 0))}</td>
                 </tr>
               </tfoot>)}
           </table>
@@ -225,22 +229,22 @@ function ModalConta({ conta, qs, onClose }) {
         <div className="overflow-auto flex-1">
           {!r && !erro && <div className="p-6 text-gray-400 text-sm">Carregando...</div>}
           {r && aba === 'pedidos' && (
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[1100px] text-xs whitespace-nowrap">
               <thead className="bg-ink-900/70 text-gray-400 uppercase text-xs sticky top-0"><tr>
-                {th('Pedido', 'pedido', 'text-left p-2 pl-4')}{th('Emissão', 'emissao', 'text-center p-2')}{th('Mês verba', 'mes', 'text-center p-2')}{th('Filial', 'fil_id', 'text-center p-2')}{th('Fornecedor', 'fornecedor', 'text-left p-2')}
+                {th('Pedido', 'pedido', 'text-left p-2 pl-4')}{th('Emissão', 'emissao', 'text-center p-2')}{th('Período (Mega)', 'periodo', 'text-center p-2')}{th('Filial', 'fil_id', 'text-center p-2')}{th('Fornecedor', 'fornecedor', 'text-left p-2')}
                 {th('Item', 'produto_descr', 'text-left p-2')}{th('Qtd', 'qtd', 'text-right p-2')}{th('Situação', 'sit_item', 'text-center p-2')}{th('Valor na verba', 'valor', 'text-right p-2 pr-4')}</tr></thead>
               <tbody>{ordenadas.map((l, i) => (
                 <tr key={`${l.org}-${l.pedido}-${l.item}-${i}`} className="border-t border-ink-700 hover:bg-ink-800/40">
                   <td className="p-2 pl-4 font-mono text-gray-200">{l.pedido}<span className="text-gray-500">/{l.item}</span></td><td className="p-2 text-center font-mono text-gray-400">{dBR(l.emissao)}</td>
-                  <td className="p-2 text-center font-mono text-gray-400">{mesBR(l.mes)}</td><td className="p-2 text-center font-mono text-gray-400">{l.fil_id}</td>
-                  <td className="p-2 text-gray-300">{l.fornecedor}<div className="text-[10px] text-gray-500">cód. {l.agn_id}</div></td>
-                  <td className="p-2 text-gray-300">{l.produto_descr}<div className="text-[10px] text-gray-500">{l.produto}</div></td><td className="p-2 text-right font-mono text-gray-400">{fmtN(l.qtd)}</td>
+                  <td className="p-2 text-center text-xs text-gray-400" title={mesBR(l.mes)}>{l.periodo}</td><td className="p-2 text-center font-mono text-gray-400">{l.fil_id}</td>
+                  <td className="p-2 text-gray-300 max-w-[240px]"><div className="truncate" title={l.fornecedor}>{l.fornecedor}</div><div className="text-[10px] text-gray-500">cód. {l.agn_id}</div></td>
+                  <td className="p-2 text-gray-300 max-w-[260px]"><div className="truncate" title={l.produto_descr}>{l.produto_descr}</div><div className="text-[10px] text-gray-500">{l.produto}</div></td><td className="p-2 text-right font-mono text-gray-400">{fmtN(l.qtd)}</td>
                   <td className="p-2 text-center text-xs text-amber-300">{SIT[l.sit_item] || l.sit_item}</td><td className="p-2 pr-4 text-right font-mono text-amber-200">{fmt(l.valor)}</td>
                 </tr>))}
                 {!ordenadas.length && <tr><td colSpan={9} className="p-6 text-center text-gray-500">Nenhum pedido em aberto nesta conta no período.</td></tr>}</tbody>
             </table>)}
           {r && aba === 'titulos' && (
-            <table className="w-full text-sm">
+            <table className="w-full min-w-[1200px] text-xs whitespace-nowrap">
               <thead className="bg-ink-900/70 text-gray-400 uppercase text-xs sticky top-0"><tr>
                 {th('Documento', 'documento', 'text-left p-2 pl-4')}{th('Tipo', 'tipo', 'text-center p-2')}{th('Emissão', 'emissao', 'text-center p-2')}{th('Vencimento', 'vencto', 'text-center p-2')}{th('Filial', 'fil_id', 'text-center p-2')}
                 {th('Fornecedor', 'fornecedor', 'text-left p-2')}{th('Classe', 'classe_descr', 'text-left p-2')}{th('Valor título', 'valor', 'text-right p-2')}{th('Na conta', 'valor_classe', 'text-right p-2')}{th('Saldo', 'saldo', 'text-right p-2 pr-4')}</tr></thead>
@@ -248,8 +252,8 @@ function ModalConta({ conta, qs, onClose }) {
                 <tr key={`${l.lancto}-${l.classe}-${i}`} className="border-t border-ink-700 hover:bg-ink-800/40">
                   <td className="p-2 pl-4"><span className="font-mono text-prim-300 hover:underline cursor-pointer" title="abrir o título" onClick={() => setTitAberto(l.lancto)}>{l.documento}-{l.parcela}</span></td>
                   <td className="p-2 text-center text-xs text-gray-400">{l.tipo}</td><td className="p-2 text-center font-mono text-gray-400">{dBR(l.emissao)}</td><td className="p-2 text-center font-mono text-gray-400">{dBR(l.vencto)}</td>
-                  <td className="p-2 text-center font-mono text-gray-400">{l.fil_id}</td><td className="p-2 text-gray-300">{l.fornecedor}<div className="text-[10px] text-gray-500">cód. {l.agn_id}{l.ccusto ? ` · CC ${l.ccusto}` : ''}</div></td>
-                  <td className="p-2 text-xs text-gray-400">{l.classe_descr}</td><td className="p-2 text-right font-mono text-gray-400">{fmt(l.valor)}</td>
+                  <td className="p-2 text-center font-mono text-gray-400">{l.fil_id}</td><td className="p-2 text-gray-300 max-w-[240px]"><div className="truncate" title={l.fornecedor}>{l.fornecedor}</div><div className="text-[10px] text-gray-500 truncate" title={l.ccusto}>cód. {l.agn_id}{l.ccusto ? ` · CC ${l.ccusto}` : ''}</div></td>
+                  <td className="p-2 text-gray-400 max-w-[180px]"><div className="truncate" title={l.classe_descr}>{l.classe_descr}</div></td><td className="p-2 text-right font-mono text-gray-400">{fmt(l.valor)}</td>
                   <td className="p-2 text-right font-mono text-sky-200">{fmt(l.valor_classe)}</td><td className={`p-2 pr-4 text-right font-mono ${l.saldo > 0 ? 'text-rose-300' : 'text-gray-500'}`}>{l.saldo > 0 ? fmt(l.saldo) : '—'}</td>
                 </tr>))}
                 {!ordenadas.length && <tr><td colSpan={10} className="p-6 text-center text-gray-500">Nenhum título nesta conta no período.</td></tr>}</tbody>
@@ -257,5 +261,40 @@ function ModalConta({ conta, qs, onClose }) {
         </div>
         {titAberto && <ModalTitulo lancto={titAberto} onClose={() => setTitAberto(null)} />}
       </div>
+    </div>);
+}
+
+// [29/12/2026] seletor de periodos como estao cadastrados no Mega (ORC_PERIODO nivel 2): marca varios, atalhos por ano
+function SeletorPeriodos({ periodos, sel, onChange, rotulo }) {
+  const [abre, setAbre] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!abre) return;
+    const h = e => { if (ref.current && !ref.current.contains(e.target)) setAbre(false); };
+    document.addEventListener('mousedown', h); return () => document.removeEventListener('mousedown', h);
+  }, [abre]);
+  const anos = [...new Set(periodos.map(p => p.mes.slice(0, 4)))];
+  const marca = per => onChange(sel.includes(per) ? sel.filter(x => x !== per) : [...sel, per].sort((a, b) => a - b));
+  const marcaAno = ano => { const ids = periodos.filter(p => p.mes.startsWith(ano)).map(p => p.per); const todas = ids.every(i => sel.includes(i)); onChange(todas ? sel.filter(x => !ids.includes(x)) : [...new Set([...sel, ...ids])].sort((a, b) => a - b)); };
+  return (
+    <div className="relative" ref={ref}>
+      <button className="bg-ink-800 hover:bg-ink-700 text-gray-300 rounded px-3 py-1" onClick={() => setAbre(a => !a)} title="Períodos do orçamento, com o nome cadastrado no Mega. Marque um, vários ou um ano inteiro.">
+        Períodos: {rotulo} ▾
+      </button>
+      {abre && (
+        <div className="absolute z-40 mt-1 w-80 max-h-96 overflow-auto bg-ink-900 border border-ink-700 rounded shadow-xl p-2 space-y-0.5">
+          <div className="flex items-center gap-2 px-1 pb-1 border-b border-ink-700 mb-1 flex-wrap">
+            {anos.map(a => <button key={a} className="text-prim-400 hover:underline" onClick={() => marcaAno(a)} title={`marcar/desmarcar todos os períodos de ${a}`}>ano {a}</button>)}
+            <button className="text-gray-400 hover:underline ml-auto" onClick={() => onChange(periodos.map(p => p.per))}>todos</button>
+            <button className="text-gray-400 hover:underline" onClick={() => setAbre(false)}>fechar</button>
+          </div>
+          {periodos.map(p => (
+            <label key={p.per} className="flex items-center gap-2 px-1 py-0.5 rounded hover:bg-ink-800 cursor-pointer" title={`código ${p.per} · ${mesBR(p.mes)}`}>
+              <input type="checkbox" checked={sel.includes(p.per)} onChange={() => marca(p.per)} />
+              <span className="text-gray-300">{p.descr}</span><span className="text-gray-500 font-mono text-[10px] ml-auto">{mesBR(p.mes)}</span>
+            </label>))}
+          {!periodos.length && <div className="text-gray-500 p-2">carregando…</div>}
+        </div>
+      )}
     </div>);
 }

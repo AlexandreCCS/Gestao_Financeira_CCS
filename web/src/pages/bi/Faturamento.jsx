@@ -13,7 +13,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Calendar, ChevronRight, ChevronDown, Building2, Layers, Info, ArrowUpRight, ArrowDownRight, Minus } from 'lucide-react';
 import { api } from '../../api/client';
 
-const brl  = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 });
+// [29/12/2026] Quality: "traz os centavos com duas casas decimais" — antes arredondava para o real inteiro.
+const brl  = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const brlC = v => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const nf   = (v, d = 0) => Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
 const pct  = v => v == null ? '—' : `${(v * 100).toFixed(1).replace('.', ',')}%`;

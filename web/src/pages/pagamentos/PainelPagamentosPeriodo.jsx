@@ -30,6 +30,7 @@ export default function PainelPagamentosPeriodo() {
   const [fil, setFil] = useState([]);
   const [grupo, setGrupo] = useState(true);
   const [folha, setFolha] = useState(true);
+  const [fisco, setFisco] = useState(true);   // [29/12/2026] impostos, guias e encargos: aqui entram por padrao (e pagamento de verdade)
   const [cla, setCla] = useState(0); const [cc, setCc] = useState(0); const [prj, setPrj] = useState(0);
   const [forn, setForn] = useState('');
   const [busca, setBusca] = useState('');
@@ -40,11 +41,11 @@ export default function PainelPagamentosPeriodo() {
 
   useEffect(() => { api.pagRateioOpcoes().then(setOpc).catch(() => {}); }, []);
   const qs = useMemo(() => {
-    const p = new URLSearchParams({ modo, de, ate, vis, grupo: grupo ? 'S' : 'N', folha: folha ? 'S' : 'N' });
+    const p = new URLSearchParams({ modo, de, ate, vis, grupo: grupo ? 'S' : 'N', folha: folha ? 'S' : 'N', fisco: fisco ? 'S' : 'N' });
     if (fil.length) p.set('fil', fil.join(','));
     if (cla) p.set('cla', cla); if (cc) p.set('cc', cc); if (prj) p.set('prj', prj);
     return p.toString();
-  }, [modo, de, ate, vis, fil, grupo, folha, cla, cc, prj]);
+  }, [modo, de, ate, vis, fil, grupo, folha, fisco, cla, cc, prj]);
   function carregar() {
     if (!de || !ate) return;
     setBusy(true); setErro(''); setTodas(false);
@@ -81,13 +82,13 @@ export default function PainelPagamentosPeriodo() {
       Documento: l.documento, Fornecedor: l.fornecedor, 'Cód.': l.agn_id, Filial: l.fil_id, Valor: l.valor, 'Valor pago': l.pago, ...(modo === 'V' ? { Saldo: l.saldo } : {}),
       Parcela: l.parcela, 'Tipo doc': l.tipo, 'Doc. fiscal': l.doc_fiscal, Emissão: dBR(l.emissao), Vencimento: dBR(l.vencto), Pagamento: dBR(l.pagamento),
       'Atraso (dias úteis)': l.atraso, 'Forma de pagto': l.forma, 'Caixa de pagto': l.conta, Histórico: l.hist,
-      'Classe financeira': l.classe, 'Centro de custo': l.centro_custo, Projeto: l.projeto, 'Fator do rateio': l.fator, Grupo: l.grupo ? 'Sim' : 'Não', Folha: l.folha ? 'Sim' : 'Não'
+      'Classe financeira': l.classe, 'Centro de custo': l.centro_custo, Projeto: l.projeto, 'Fator do rateio': l.fator, Grupo: l.grupo ? 'Sim' : 'Não', Folha: l.folha ? 'Sim' : 'Não', 'Imposto/encargo': l.fisco ? 'Sim' : 'Não'
     }));
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dados), 'Pagamentos');
     XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
       ['Período', `${dBR(de)} a ${dBR(ate)}`], ['Por', modo === 'P' ? 'data de pagamento' : 'vencimento'], ['Visão', { G: 'Geral', P: 'PRO', F: 'Fiscal' }[vis]],
-      ['Empresas', fil.length ? fil.join(', ') : 'todas'], ['Empresas do grupo', grupo ? 'sim' : 'não'], ['Folha', folha ? 'sim' : 'não'],
+      ['Empresas', fil.length ? fil.join(', ') : 'todas'], ['Empresas do grupo', grupo ? 'sim' : 'não'], ['Folha', folha ? 'sim' : 'não'], ['Impostos e encargos', fisco ? 'sim' : 'não'],
       ['Classe', cla || 'todas'], ['Centro de custo', cc || 'todos'], ['Projeto', prj || 'todos'], [], ['Linhas', tot.qt], ['Valor', tot.valor], ['Pago', tot.pago]
     ]), 'Filtro e totais');
     XLSX.writeFile(wb, `painel-pagamentos-${de}-a-${ate}.xlsx`);
@@ -110,7 +111,7 @@ export default function PainelPagamentosPeriodo() {
       <div>
         <h1 className="text-xl font-bold text-prim-400 flex items-center gap-2"><CreditCard size={20} /> Inteligência de Pagamentos · Painel de Pagamentos</h1>
         <p className="text-sm text-gray-400">Pagamentos do período por <b>data de pagamento</b> (cada baixa) ou por <b>vencimento</b> (cada título, pago ou não).
-          Inclui PRO, empresas do grupo e folha (desmarque para tirar). Atraso em dias úteis. Com classe, centro de custo ou projeto escolhido, o título rateado entra só com a parte rateada.</p>
+          Inclui PRO, empresas do grupo, folha e impostos/encargos (desmarque para tirar). Atraso em dias úteis. Com classe, centro de custo ou projeto escolhido, o título rateado entra só com a parte rateada.</p>
       </div>
 
       <div className="card p-3 flex flex-wrap items-center gap-3 text-xs">
@@ -123,6 +124,7 @@ export default function PainelPagamentosPeriodo() {
         <SeletorFiliais sel={fil} onChange={setFil} />
         <label className="flex items-center gap-1.5 text-gray-300 cursor-pointer"><input type="checkbox" checked={grupo} onChange={e => setGrupo(e.target.checked)} /> empresas do grupo</label>
         <label className="flex items-center gap-1.5 text-gray-300 cursor-pointer"><input type="checkbox" checked={folha} onChange={e => setFolha(e.target.checked)} /> folha</label>
+        <label className="flex items-center gap-1.5 text-gray-300 cursor-pointer" title="DARF, GNRE, GARE, IPVA, INSS, ISS, IR, PIS/COFINS e órgãos arrecadadores"><input type="checkbox" checked={fisco} onChange={e => setFisco(e.target.checked)} /> impostos e encargos</label>
         <button className="btn-ghost" onClick={carregar} disabled={busy}><RefreshCw size={14} className={busy ? 'animate-spin' : ''} /> {busy ? 'carregando…' : 'atualizar'}</button>
         <div className="w-full grid md:grid-cols-4 gap-2">
           <div className="flex items-center gap-2 bg-ink-800 px-2 rounded"><Search size={13} className="text-gray-500" /><input className="bg-transparent outline-none py-1 text-xs w-full" placeholder="Fornecedor (nome ou código)" value={forn} onChange={e => setForn(e.target.value)} /></div>
@@ -175,7 +177,7 @@ export default function PainelPagamentosPeriodo() {
                 <tr key={`${l.lancto}-${l.baixa ?? i}`} className="border-t border-ink-700 hover:bg-ink-800/50 cursor-pointer" onClick={() => setTitAberto(l.lancto)} title="abrir o título">
                   <td className="p-2 pl-3 font-mono text-prim-300">{l.documento}</td>
                   <td className="p-2 text-gray-200"><span className="hover:underline" onClick={e => { e.stopPropagation(); nav(`/pagamentos/fornecedor/${l.agn_id}`); }} title="abrir a ficha">{l.fornecedor}</span>
-                    <div className="text-[10px] text-gray-500 font-mono">cód. {l.agn_id} · fil. {l.fil_id}{l.grupo ? ' · GRUPO' : ''}{l.folha ? ' · FOLHA' : ''}{l.fator < 1 ? ` · ${(l.fator * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% do título` : ''}</div></td>
+                    <div className="text-[10px] text-gray-500 font-mono">cód. {l.agn_id} · fil. {l.fil_id}{l.grupo ? ' · GRUPO' : ''}{l.folha ? ' · FOLHA' : ''}{l.fisco ? ' · IMPOSTO' : ''}{l.fator < 1 ? ` · ${(l.fator * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% do título` : ''}</div></td>
                   <td className="p-2 text-right font-mono text-gray-400">{fmt(l.valor)}</td>
                   <td className="p-2 text-right font-mono text-gray-200">{l.pago ? fmt(l.pago) : '—'}</td>
                   {modo === 'V' && <td className="p-2 text-right font-mono text-rose-300">{l.saldo > 0 ? fmt(l.saldo) : '—'}</td>}

@@ -56,7 +56,7 @@ export default function AjudaPagamentos() {
           <li><b>Sinais cadastrais (10%)</b>: CNPJ não consistente no cadastro do Mega, parcela do saldo em títulos não reconhecidos e cadastro sem atualização há anos.</li>
         </ol>
         <div>Classes (faixas ajustáveis em Parâmetros; calibradas pela própria base em 04/12/2026): <ClasseBadge classe="A" /> estratégico (≥ {ex?.parametros?.FAIXA_A ?? 450}) · <ClasseBadge classe="B" /> importante (≥ {ex?.parametros?.FAIXA_B ?? 320}) · <ClasseBadge classe="C" /> regular (≥ {ex?.parametros?.FAIXA_C ?? 210}) · <ClasseBadge classe="D" /> atenção (≥ {ex?.parametros?.FAIXA_D ?? 140}) · <ClasseBadge classe="E" /> pouca dependência. Como dois fatores raramente chegam a 1 ao mesmo tempo, o score máximo observado fica perto de 700.</div>
-        <div className="text-xs text-gray-500">Empresas do grupo e títulos não reconhecidos ficam fora das médias. A fotografia é diária (03:35) e o score é recalculado junto. Fonte: contas a pagar, baixas, pedidos de compra e cadastro de agentes do Mega.</div>
+        <div className="text-xs text-gray-500">Empresas do grupo, folha de pagamento, impostos e encargos (guias como DARF, GNRE, GARE, IPVA e órgãos arrecadadores como Receita Federal, Sefaz e prefeituras — não são fornecedores) e títulos não reconhecidos ficam fora das médias e da visão de fornecedores; grupo e impostos podem ser somados pelo filtro. Visão PRO = título sem nota fiscal de entrada no Mega (recibo, despesa, adiantamento); Fiscal = com nota. A fotografia é diária (03:35) e o score é recalculado junto. Fonte: contas a pagar, baixas, pedidos de compra e cadastro de agentes do Mega.</div>
       </div>
 
       <div className="card p-4">

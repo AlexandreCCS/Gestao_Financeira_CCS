@@ -6,7 +6,8 @@ import { useSearchParams } from 'react-router-dom';
 import { Filter, X } from 'lucide-react';
 import { api } from '../../api/client';
 
-const CHAVES = ['vis', 'fil', 'grupo', 'de', 'ate', 'base'];
+// [29/12/2026 macbook] fisco=S soma impostos, guias e encargos (orgaos arrecadadores e contas de tributo), que por padrao ficam fora
+const CHAVES = ['vis', 'fil', 'grupo', 'fisco', 'de', 'ate', 'base'];
 let cacheFiliais = null;
 
 export function useFiltroBI() {
@@ -15,6 +16,7 @@ export function useFiltroBI() {
     vis: ['P', 'F'].includes(sp.get('vis')) ? sp.get('vis') : 'G',
     fil: (sp.get('fil') || '').split(',').filter(x => /^\d+$/.test(x)),
     grupo: sp.get('grupo') === 'S',
+    fisco: sp.get('fisco') === 'S',
     de: sp.get('de') || '', ate: sp.get('ate') || '',
     base: sp.get('base') === 'E' ? 'E' : 'V'
   }), [sp]);
@@ -23,6 +25,7 @@ export function useFiltroBI() {
     if (f.vis !== 'G') p.set('vis', f.vis);
     if (f.fil.length) p.set('fil', f.fil.join(','));
     if (f.grupo) p.set('grupo', 'S');
+    if (f.fisco) p.set('fisco', 'S');
     if (f.de) p.set('de', f.de);
     if (f.ate) p.set('ate', f.ate);
     if ((f.de || f.ate) && f.base === 'E') p.set('base', 'E');
@@ -35,7 +38,7 @@ export function useFiltroBI() {
     return p;
   }, { replace: true });
   const limpar = () => setSp(old => { const p = new URLSearchParams(old); CHAVES.forEach(k => p.delete(k)); return p; }, { replace: true });
-  const ativo = f.vis !== 'G' || f.fil.length > 0 || f.grupo || !!f.de || !!f.ate;
+  const ativo = f.vis !== 'G' || f.fil.length > 0 || f.grupo || f.fisco || !!f.de || !!f.ate;
   return { f, qs, set, limpar, ativo };
 }
 
@@ -44,6 +47,7 @@ export const descreveFiltroBI = f => [
   { G: 'Geral', P: 'PRO', F: 'Fiscal' }[f.vis],
   f.fil.length ? `filial ${f.fil.join(', ')}` : 'todas as filiais',
   f.grupo ? 'com grupo' : null,
+  f.fisco ? 'com impostos' : null,
   (f.de || f.ate) ? `${f.base === 'E' ? 'emissão' : 'vencimento'} ${f.de ? f.de.split('-').reverse().join('/') : '…'} a ${f.ate ? f.ate.split('-').reverse().join('/') : '…'}` : null
 ].filter(Boolean).join(' · ');
 
@@ -90,12 +94,15 @@ export default function FiltroBI({ filtro, nota }) {
   return (
     <div className="card p-3 flex flex-wrap items-center gap-3 text-xs">
       <Filter size={14} className="text-prim-400" />
-      <div className="flex gap-1" title="PRO = recibo / sem nota fiscal · Fiscal = título de nota de entrada (NF-e, CT-e, NFS-e) no Mega">
+      <div className="flex gap-1" title="PRO = recibo / sem nota fiscal (impostos, guias e encargos ficam à parte) · Fiscal = título de nota de entrada (NF-e, CT-e, NFS-e) no Mega">
         {[['G', 'Geral'], ['P', 'PRO'], ['F', 'Fiscal']].map(([k, l]) => <button key={k} className={btn(f.vis === k)} onClick={() => set('vis', k)}>{l}</button>)}
       </div>
       <SeletorFiliais sel={f.fil} onChange={v => set('fil', v)} />
       <label className="flex items-center gap-1.5 text-gray-300 cursor-pointer" title="Empresas do grupo (lista interna da Quality). Desmarcado: ficam fora dos números e aparecem só no cartão 'Empresas do grupo'">
         <input type="checkbox" checked={f.grupo} onChange={e => set('grupo', e.target.checked)} /> considerar empresas do grupo
+      </label>
+      <label className="flex items-center gap-1.5 text-gray-300 cursor-pointer" title="Impostos, guias e encargos (DARF, GNRE, GARE, IPVA, INSS, ISS, IR, PIS/COFINS…) e órgãos arrecadadores (Receita Federal, Sefaz, prefeituras, Detran). Desmarcado: ficam fora dos números, como a folha, e aparecem só no cartão 'Impostos e encargos'">
+        <input type="checkbox" checked={f.fisco} onChange={e => set('fisco', e.target.checked)} /> considerar impostos e encargos
       </label>
       <div className="flex items-center gap-1.5 text-gray-400">
         Período

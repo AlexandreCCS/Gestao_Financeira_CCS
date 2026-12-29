@@ -54,7 +54,8 @@ export default function CarteiraFornecedores() {
     if (!resp) return [];
     let arr = resp.fornecedores;
     if (!incluirGrupo) arr = arr.filter(f => !f.grupo);
-    if (soComSaldo) arr = arr.filter(f => f.saldo_total > 0 || f.saldo_nr > 0);
+    // [29/12/2026] mesma regra do cartao "Fornecedores com saldo" (titulo reconhecido): no video da Quality o cartao dizia 128 e a lista 133
+    if (soComSaldo) arr = arr.filter(f => f.saldo_total > 0);
     if (classe !== 'todas') arr = arr.filter(f => f.classe === classe);
     return filtraBusca(arr, busca, ['agn_id', 'fornecedor', 'classe', 'score', 'saldo_total', 'saldo_vencido', 'av30', 'compras_12m', 'pago_12m']);
   }, [resp, incluirGrupo, soComSaldo, classe, busca]);

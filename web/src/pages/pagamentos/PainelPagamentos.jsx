@@ -96,8 +96,9 @@ export default function PainelPagamentos() {
              sub="0–1000 · maior = mais atenção · A ≥ 450" color="acc" onClick={() => nav('/pagamentos/ajuda')} />
       </div>
 
-      {/* [11/12/2026] Fiscal x PRO (resposta da Quality: PRO = recibo, Fiscal = com documento na SEFAZ) + nao reconhecidos + grupo */}
-      <div className="grid md:grid-cols-3 gap-5">
+      {/* [11/12/2026] Fiscal x PRO (resposta da Quality: PRO = recibo, Fiscal = com documento na SEFAZ) + nao reconhecidos + grupo
+          [29/12/2026] + impostos e encargos (fora da visao de fornecedores, como a folha; devolutiva de 15/12) */}
+      <div className="grid md:grid-cols-2 xl:grid-cols-4 gap-5">
         <div className="card p-4 border-l-4 border-indigo-500">
           <div className="text-sm font-semibold text-indigo-300 mb-2">Fiscal × PRO (real em aberto)</div>
           <div className="grid grid-cols-2 gap-2">
@@ -122,6 +123,16 @@ export default function PainelPagamentos() {
             {!p.grupo.incluido && ' Marque "considerar empresas do grupo" para somar.'}
           </div>
         </div>
+        {p.fisco && (
+          <div className="card p-4 border-l-4 border-stone-500 cursor-pointer hover:bg-ink-700/40" onClick={() => abre('fisco')} title="ver os títulos de impostos, guias e encargos">
+            <div className="text-sm font-semibold text-stone-300 mb-1">Impostos e encargos {p.fisco.incluido ? '(incluídos nos números)' : '(fora dos números)'}</div>
+            <div className="text-2xl font-bold font-mono text-stone-200">{fmt(p.fisco.vl_total)}</div>
+            <div className="text-xs text-gray-400 mt-1">
+              {fmtN(p.fisco.qt_agentes)} órgão(s) e conta(s) de tributo · {fmtN(p.fisco.qt)} título(s) · <span className="hover:underline" onClick={e => { e.stopPropagation(); abre('fisco_venc'); }}>{fmt(p.fisco.vl_vencido)} vencido</span>.
+              {!p.fisco.incluido && ' Não são fornecedores; marque "considerar impostos e encargos" para somar.'}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Gap de caixa */}

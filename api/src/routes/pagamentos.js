@@ -36,6 +36,18 @@ const NOME = `NVL(G.AGN_ST_NOME, G.AGN_ST_FANTASIA)`;
 const GRUPO_IDS = GRUPO.replace(/[()]/g, '').split(',').map(Number);
 const FOLHA_IDS = [3152, 2842, 2846];
 const FOLHA_AGN = `(${FOLHA_IDS.join(',')})`;
+// [29/12/2026 macbook] Impostos, guias e encargos NAO sao fornecedores. Devolutiva da Quality de 15/12 (video): a visao PRO
+// listava Receita Federal, Sefaz-PE e Sefaz-AP como fornecedores, porque "sem nota" englobava DARF, GNRE, GARE, IPVA, IR, ISS...
+// Saem da visao de fornecedores como a folha (resposta 4 de 11/12) e entram so com fisco=S (Painel de Pagamentos marca por padrao).
+// Titulo e fisco quando o TIPO DE DOCUMENTO e tributo/guia OU o AGENTE e orgao arrecadador / conta de imposto (pelo nome: a Receita
+// Federal tem R$ 313 mil em DESDIVS e a Sefaz R$ 560 mil, que so a regra do tipo nao pegaria). Medido em 29/12: 19 agentes com saldo
+// em aberto, R$ 2,3 mi. Padroes de nome conferidos um a um na base (UNIAO%, SIMPLES% e %FAZENDA% pegavam fornecedores de verdade).
+const TPD_FISCO = `('DARF','GNRE','GNRE-DIFAL','GNRE-FCP','GNRE-FCPST','GNRE-NF','GNRE-ST','GARE','DAE10','GPS','DCTFWEB','IMPOSTO','IR','ISS','INSS','INSSPAT','CONTSOC','CSLL','PIS','COFINS','IOF','IPVA','FUNRURAL','SEST','SEST/SENAT')`;
+const FISCO_NOMES = ['SECRETARIA%', '%SECRETARIA D% FAZENDA%', 'SEFAZ%', '%RECEITA FEDERAL%', 'PREFEITURA%', 'MUNICIPIO%', 'MUNICÍPIO%',
+  'MINISTERIO%', 'MINISTÉRIO%', 'GOVERNO D%', 'ESTADO D%', 'TESOURO%', 'DETRAN%', 'FUNDO DE GAR%', 'FUNDO ESPECIAL%', 'FGTS%', 'INSS%',
+  'ICMS%', 'ISS %', 'ISS-%', 'ISS(%', 'IPI (%', 'IRRF%', 'IRPJ%', 'CSRF%', 'CSLL%', 'COFINS%', 'PIS (%', 'FCP (%', 'DIFAL%', 'IPVA%', 'IOF%'];
+const FISCO_AGN_SQL = `SELECT G9.AGN_IN_CODIGO FROM MEGA.GLO_AGENTES G9 WHERE ${FISCO_NOMES.map(x => `UPPER(G9.AGN_ST_NOME) LIKE '${x}'`).join(' OR ')}`;
+const EH_FISCO = a => `(NVL(${a}.TPD_ST_CODIGO,'#') IN ${TPD_FISCO} OR ${a}.AGN_IN_CODIGO IN (${FISCO_AGN_SQL}))`;
 const DOCF = a => `MEGA.CCS_F_GFIN_DOCFISCAL(${a}.ORG_TAB_IN_CODIGO,${a}.ORG_PAD_IN_CODIGO,${a}.ORG_IN_CODIGO,${a}.ORG_TAU_ST_CODIGO,${a}.MOV_TAB_IN_CODIGO,${a}.MOV_SEQ_IN_CODIGO,${a}.MOV_IN_NUMLANCTO)`;
 const DVx = a => `MEGA.CCS_F_GFIN_DIA_UTIL(NVL(${a}.MOV_DT_PRORROGADO,${a}.MOV_DT_VENCTO))`;
 // mesma regra do CCS_F_GFIN_DOCFISCAL em forma de EXISTS (semi-join): usada no FILTRO, que o Oracle resolve em conjunto
@@ -57,12 +69,13 @@ export function filtro(qs = {}) {
   const vis = ['P', 'F'].includes(qs.vis) ? qs.vis : 'G';
   const fils = [...new Set(String(qs.fil || '').split(',').map(qsafeN).filter(n => n != null))].slice(0, 200);
   const de = DT_ISO.test(qs.de || '') ? qs.de : null, ate = DT_ISO.test(qs.ate || '') ? qs.ate : null;
-  return { vis, fils, grupo: qs.grupo === 'S', folha: qs.folha === 'S', de, ate, base: qs.base === 'E' ? 'E' : 'V' };
+  return { vis, fils, grupo: qs.grupo === 'S', folha: qs.folha === 'S', fisco: qs.fisco === 'S', de, ate, base: qs.base === 'E' ? 'E' : 'V' };
 }
 // condicao de titulo (alias a = FIN_VW_CONTASPAGAR ou FIN_MOVIMENTO). periodo:false quando o periodo vale para outra data (pagamento).
 function wTit(f, a = 'C', { periodo = true } = {}) {
   const w = [`NVL(${a}.TPD_ST_CODIGO,'#') <> 'PREVPDC'`];
   if (!f.folha) w.push(`NVL(${a}.TPD_ST_CODIGO,'#') <> 'FOLHA' AND ${a}.AGN_IN_CODIGO NOT IN ${FOLHA_AGN}`);
+  if (!f.fisco) w.push(`NOT ${EH_FISCO(a)}`);
   if (!f.grupo) w.push(`${a}.AGN_IN_CODIGO NOT IN ${GRUPO}`);
   if (f.fils.length) w.push(`${a}.FIL_IN_CODIGO IN (${f.fils.join(',')})`);
   if (f.vis === 'F') w.push(EXISTE_NF(a));
@@ -84,6 +97,7 @@ function descreveFiltro(f) {
   const p = [{ G: 'Visão geral', P: 'Visão PRO', F: 'Visão fiscal' }[f.vis]];
   p.push(f.fils.length ? `filial ${f.fils.join(', ')}` : 'todas as filiais');
   if (f.grupo) p.push('com empresas do grupo');
+  if (f.fisco) p.push('com impostos e encargos');
   if (f.de || f.ate) p.push(`${f.base === 'E' ? 'emissão' : 'vencimento'} ${f.de ? 'de ' + dBR(f.de) : ''}${f.ate ? ' até ' + dBR(f.ate) : ''}`);
   return p.join(', ');
 }
@@ -110,7 +124,7 @@ export default async function pagamentosRoutes(app) {
   app.get('/pagamentos/painel', guard, async (req) => {
     const f = filtro(req.query);
     const fg = { ...f, grupo: true };     // traz o grupo junto e separa aqui (cartao "Empresas do grupo")
-    const [linR, nomR, evolR, recR, mesR] = await Promise.all([
+    const [linR, nomR, evolR, recR, mesR, fiscoR] = await Promise.all([
       megaQuery(`
         SELECT C.AGN_IN_CODIGO AS AGN, C.FIL_IN_CODIGO AS FIL, NVL(C.MOV_BO_TITRECONHECIDO,'N') AS REC,
                CASE WHEN ${DOCF('C')} IS NULL THEN 'P' ELSE 'F' END AS FIS,
@@ -148,8 +162,15 @@ export default async function pagamentosRoutes(app) {
           FROM MEGA.FIN_REFERENCIAFIN R, MEGA.FIN_MOVIMENTO B, MEGA.FIN_MOVIMENTO T
          WHERE R.REF_ST_TIPO = 'BXCPA' AND B.MOV_IN_NUMLANCTO = R.MOV_IN_NUMLANCTO AND T.MOV_IN_NUMLANCTO = R.REF_MOV_IN_NUMLANCTO
            AND ${wTit(f, 'T', { periodo: false })} AND ${wPagPeriodo(f, 'B')}
-         GROUP BY TO_CHAR(B.MOV_DT_DATADOCTO,'YYYY-MM') ORDER BY 1`)
+         GROUP BY TO_CHAR(B.MOV_DT_DATADOCTO,'YYYY-MM') ORDER BY 1`),
+      // [29/12/2026] impostos, guias e encargos (fora dos numeros, salvo fisco=S): cartao proprio, como o do grupo
+      megaQuery(`
+        SELECT COUNT(DISTINCT C.AGN_IN_CODIGO) AS QTA, COUNT(*) AS QT, SUM(C.SALDO_EM_ABERTO) AS VL,
+               SUM(CASE WHEN ${DVx('C')} < TRUNC(SYSDATE) THEN C.SALDO_EM_ABERTO ELSE 0 END) AS VENC
+          FROM MEGA.FIN_VW_CONTASPAGAR C
+         WHERE C.SALDO_EM_ABERTO > 0 AND NVL(C.MOV_BO_TITRECONHECIDO,'N') = 'S' AND ${wTit({ ...f, fisco: true }, 'C')} AND ${EH_FISCO('C')}`)
     ]);
+    const fiscoT = fiscoR[0] || {};
 
     const nomes = new Map(nomR.map(r => [num(r.AGN), r]));
     const grpSet = new Set(GRUPO_IDS);
@@ -203,7 +224,7 @@ export default async function pagamentosRoutes(app) {
 
     const resumo = [];
     resumo.push(`${descreveFiltro(f)}: contas a pagar real (títulos reconhecidos) de ${fmtR(vlTotal)} em ${porAgn.size} fornecedores. Desse valor, ${fmtR(vlVenc)} (${pct(vlVenc, vlTotal)}%) já venceu e ${fmtR(vlAv)} está a vencer.`);
-    resumo.push(`Fiscal (com nota no Mega): ${fmtR(fisc.F.vl)}, ${fmtR(fisc.F.venc)} vencido. PRO (recibo, despesa sem nota, adiantamento, guia): ${fmtR(fisc.P.vl)}, ${fmtR(fisc.P.venc)} vencido. A folha de pagamento não entra na visão de fornecedores.`);
+    resumo.push(`Fiscal (com nota no Mega): ${fmtR(fisc.F.vl)}, ${fmtR(fisc.F.venc)} vencido. PRO (recibo, despesa sem nota, adiantamento): ${fmtR(fisc.P.vl)}, ${fmtR(fisc.P.venc)} vencido. A folha de pagamento não entra na visão de fornecedores. ${f.fisco ? 'Impostos, guias e encargos estão somados nos números.' : `Impostos, guias e encargos (${fmtR(num(fiscoT.VL))} em ${num(fiscoT.QTA)} órgãos e contas de tributo) ficam fora da visão de fornecedores; marque "considerar impostos e encargos" para somar.`}`);
     resumo.push(`Compromisso da semana: ${fmtR(vlVenc)} já vencidos mais ${fmtR(av7)} que vencem em 7 dias. Nos próximos 30 dias vencem ${fmtR(av30)}; somados ao vencido dão ${fmtR(vlVenc + av30)} contra ${fmtR(num(rec.J30))} de recebimento previsto de clientes externos.`);
     if (agTot > 0) resumo.push(`Do vencido, ${fmtR(d180)} (${pct(d180, agTot)}%) tem mais de 180 dias e ${fmtR(aging.d1_30)} venceu nos últimos 30 dias. Vencido antigo em volume indica títulos que precisam de revisão no Mega (baixa ou ajuste), não de caixa.`);
     resumo.push(`Pagamentos ${f.de || f.ate ? 'no período' : 'nos últimos 12 meses'}: ${fmtR(pgVl)} em ${pgQt} títulos, ${pctPrazo}% até o vencimento (dia útil), atraso médio de ${atrMed} dias. ${qtProrr} títulos em aberto já foram prorrogados.`);
@@ -221,6 +242,7 @@ export default async function pagamentosRoutes(app) {
       },
       fiscal: { fiscal: fisc.F, pro: fisc.P },
       grupo: { incluido: f.grupo, qt: grupoAgn.size, vl_total: soma(grupoL, l => l.rec), vl_vencido: soma(grupoL, l => l.rec && l.d < 0), vl_nr: soma(grupoL, l => !l.rec) },
+      fisco: { incluido: f.fisco, qt_agentes: num(fiscoT.QTA), qt: num(fiscoT.QT), vl_total: num(fiscoT.VL), vl_vencido: num(fiscoT.VENC) },
       aging,
       aging_avencer: { d0_30: av30, d31_60: av60, d61_90: av90, d90p: av90p },
       por_classe: porClasse,
@@ -243,7 +265,7 @@ export default async function pagamentosRoutes(app) {
     const fg = { ...f, grupo: true };
     const filPed = f.fils.length ? `AND P.FIL_IN_CODIGO IN (${f.fils.join(',')})` : '';
     const perPed = (f.de || f.ate) ? `${f.de ? `AND P.PDC_DT_EMISSAO >= DATE '${f.de}'` : ''} ${f.ate ? `AND P.PDC_DT_EMISSAO < DATE '${f.ate}' + 1` : ''}` : `AND P.PDC_DT_EMISSAO >= ADD_MONTHS(TRUNC(SYSDATE), -12)`;
-    const [scR, abR, pgR, cpR] = await Promise.all([
+    const [scR, abR, pgR, cpR, fiR] = await Promise.all([
       megaQuery(`
         SELECT SC.AGN_IN_CODIGO AS AGN, ${NOME} AS FORN,
                SC.SCORE, SC.CLASSE, SC.C_DEPENDENCIA, SC.C_EXPOSICAO, SC.C_COMPORTAMENTO, SC.C_CONDICOES, SC.C_CADASTRO,
@@ -275,12 +297,15 @@ export default async function pagamentosRoutes(app) {
         SELECT P.AGN_IN_CODIGO AS AGN, SUM(P.PDC_RE_TOTALPEDIDO) AS VL, COUNT(*) AS QT
           FROM MEGA.EST_PEDCOMPRAS P
          WHERE P.PDC_ST_SITUACAO NOT IN ('PC','PR') ${filPed} ${perPed}
-         GROUP BY P.AGN_IN_CODIGO`)
+         GROUP BY P.AGN_IN_CODIGO`),
+      // [29/12/2026] orgaos arrecadadores / contas de imposto: fora da lista quando fisco nao esta marcado (igual a folha)
+      f.fisco ? Promise.resolve([]) : megaQuery(`SELECT AGN_IN_CODIGO AS AGN FROM (${FISCO_AGN_SQL})`)
     ]);
     const ab = new Map(abR.map(r => [num(r.AGN), r])), pg = new Map(pgR.map(r => [num(r.AGN), r])), cp = new Map(cpR.map(r => [num(r.AGN), r]));
     const sc = new Map(scR.map(r => [num(r.AGN), r]));
     const ids = new Set([...sc.keys(), ...ab.keys()]);
     for (const id of FOLHA_IDS) ids.delete(id);
+    for (const r of fiR) ids.delete(num(r.AGN));
     // nomes de quem tem saldo e nao tem score (raro): busca
     const semNome = [...ab.keys()].filter(id => !sc.has(id));
     const extra = semNome.length ? await megaQuery(`SELECT G.AGN_IN_CODIGO AS AGN, ${NOME} AS FORN FROM MEGA.GLO_AGENTES G WHERE G.AGN_IN_CODIGO IN (${semNome.slice(0, 900).join(',')})`) : [];
@@ -594,7 +619,9 @@ export default async function pagamentosRoutes(app) {
       grupo:       { t: 'Títulos de empresas do grupo',  w: `${BASEG} AND C.AGN_IN_CODIGO IN ${GRUPO}` },
       real:        { t: 'Contas a pagar real em aberto', w: REAL },
       fiscal:      { t: 'Fiscal: títulos com nota de entrada no Mega', w: `${REAL} AND ${DOCF('C')} IS NOT NULL` },
-      pro:         { t: 'PRO: títulos sem nota (recibo, despesa, adiantamento, guia)', w: `${REAL} AND ${DOCF('C')} IS NULL` },
+      pro:         { t: 'PRO: títulos sem nota (recibo, despesa, adiantamento)', w: `${REAL} AND ${DOCF('C')} IS NULL` },
+      fisco:       { t: 'Impostos, guias e encargos (fora da visão de fornecedores)', w: `C.SALDO_EM_ABERTO > 0 AND ${wTit({ ...f, fisco: true }, 'C')} AND NVL(C.MOV_BO_TITRECONHECIDO,'N') = 'S' AND ${EH_FISCO('C')}` },
+      fisco_venc:  { t: 'Impostos, guias e encargos vencidos', w: `C.SALDO_EM_ABERTO > 0 AND ${wTit({ ...f, fisco: true }, 'C')} AND NVL(C.MOV_BO_TITRECONHECIDO,'N') = 'S' AND ${EH_FISCO('C')} AND ${DV} < TRUNC(SYSDATE)` },
       fiscal_venc: { t: 'Fiscal vencido', w: `${REAL} AND ${DOCF('C')} IS NOT NULL AND ${DV} < TRUNC(SYSDATE)` },
       pro_venc:    { t: 'PRO vencido', w: `${REAL} AND ${DOCF('C')} IS NULL AND ${DV} < TRUNC(SYSDATE)` },
       fornecedor:  { t: 'Títulos em aberto do fornecedor', w: `C.SALDO_EM_ABERTO > 0 AND NVL(C.TPD_ST_CODIGO,'#') <> 'PREVPDC' AND C.AGN_IN_CODIGO = ${qsafeN(chave) ?? -1}` }
@@ -754,7 +781,7 @@ export default async function pagamentosRoutes(app) {
 
   app.get('/pagamentos/pagos', guard, async (req) => {
     const qy = req.query || {};
-    const f = filtro({ ...qy, folha: qy.folha ?? 'S', grupo: qy.grupo ?? 'S' });
+    const f = filtro({ ...qy, folha: qy.folha ?? 'S', grupo: qy.grupo ?? 'S', fisco: qy.fisco ?? 'S' });
     const modo = qy.modo === 'V' ? 'V' : 'P';
     const hoje = new Date(); const ini = new Date(hoje.getFullYear(), hoje.getMonth(), 1);
     const iso = d => d.toISOString().slice(0, 10);
@@ -792,7 +819,7 @@ export default async function pagamentosRoutes(app) {
                       AND B.MOV_DT_DATADOCTO >= DATE '${de}' AND B.MOV_DT_DATADOCTO < DATE '${ate}' + 1 AND ${wT})
         SELECT * FROM (
           SELECT T.MOV_IN_NUMLANCTO AS LANCTO, B.MOV_IN_NUMLANCTO AS BX, T.AGN_IN_CODIGO AS AGN, ${NOME} AS FORN, T.FIL_IN_CODIGO AS FIL,
-                 T.MOV_ST_DOCUMENTO AS DOC, T.MOV_ST_PARCELA AS PARC, T.TPD_ST_CODIGO AS TPD,
+                 T.MOV_ST_DOCUMENTO AS DOC, T.MOV_ST_PARCELA AS PARC, T.TPD_ST_CODIGO AS TPD, CASE WHEN ${EH_FISCO('T')} THEN 'S' ELSE 'N' END AS FISCO,
                  TO_CHAR(T.MOV_DT_DATADOCTO,'YYYY-MM-DD') AS EMISSAO, TO_CHAR(NVL(T.MOV_DT_PRORROGADO,T.MOV_DT_VENCTO),'YYYY-MM-DD') AS VENCTO,
                  TO_CHAR(B.MOV_DT_DATADOCTO,'YYYY-MM-DD') AS PAGTO, T.MOV_RE_VALOR AS VALOR, B.MOV_RE_VALOR AS PAGO,
                  TRUNC(B.MOV_DT_DATADOCTO) - ${DVx('T')} AS ATRASO, ${forma('B')} AS FORMA, ${conta('B')} AS CONTA,
@@ -809,7 +836,7 @@ export default async function pagamentosRoutes(app) {
                     WHERE NVL(T.MOV_DT_PRORROGADO,T.MOV_DT_VENCTO) >= DATE '${de}' AND NVL(T.MOV_DT_PRORROGADO,T.MOV_DT_VENCTO) < DATE '${ate}' + 1 AND ${wT})
         SELECT * FROM (
           SELECT T.MOV_IN_NUMLANCTO AS LANCTO, NULL AS BX, T.AGN_IN_CODIGO AS AGN, ${NOME} AS FORN, T.FIL_IN_CODIGO AS FIL,
-                 T.MOV_ST_DOCUMENTO AS DOC, T.MOV_ST_PARCELA AS PARC, T.TPD_ST_CODIGO AS TPD,
+                 T.MOV_ST_DOCUMENTO AS DOC, T.MOV_ST_PARCELA AS PARC, T.TPD_ST_CODIGO AS TPD, CASE WHEN ${EH_FISCO('T')} THEN 'S' ELSE 'N' END AS FISCO,
                  TO_CHAR(T.MOV_DT_DATADOCTO,'YYYY-MM-DD') AS EMISSAO, TO_CHAR(NVL(T.MOV_DT_PRORROGADO,T.MOV_DT_VENCTO),'YYYY-MM-DD') AS VENCTO,
                  TO_CHAR(BX.DT,'YYYY-MM-DD') AS PAGTO, T.MOV_RE_VALOR AS VALOR, NVL(BX.VL,0) AS PAGO, T.SALDO_EM_ABERTO AS SALDO,
                  CASE WHEN T.SALDO_EM_ABERTO > 0 THEN GREATEST(TRUNC(SYSDATE) - ${DVx('T')}, 0) ELSE TRUNC(BX.DT) - ${DVx('T')} END AS ATRASO,
@@ -838,7 +865,7 @@ export default async function pagamentosRoutes(app) {
         valor: Math.round(num(r.VALOR) * fator * 100) / 100, pago: Math.round(num(r.PAGO) * fator * 100) / 100, saldo: Math.round(num(r.SALDO) * fator * 100) / 100,
         atraso: r.ATRASO != null ? num(r.ATRASO) : null, forma: r.FORMA || '', conta: r.CONTA || '', hist: r.HIST || '',
         doc_fiscal: r.DOCF || 'PRO', classe: r.CLA || '', centro_custo: r.CUS || '', projeto: r.PRJ || '', rateado: num(r.NRAT) > 1, fator: Math.round(fator * 10000) / 10000,
-        grupo: grpSet.has(num(r.AGN)), folha: folhaSet.has(num(r.AGN)) || r.TPD === 'FOLHA'
+        grupo: grpSet.has(num(r.AGN)), folha: folhaSet.has(num(r.AGN)) || r.TPD === 'FOLHA', fisco: r.FISCO === 'S'
       };
     });
     return { modo, de, ate, filtro: f, limite: LIM, cortado: rows.length >= LIM, linhas };

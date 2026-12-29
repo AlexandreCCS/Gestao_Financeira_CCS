@@ -5,7 +5,7 @@
 // financeira, centro de custo e projeto (titulo rateado entra com o valor proporcional). Linha abre o titulo.
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CreditCard, FileSpreadsheet, Search, RefreshCw } from 'lucide-react';
+import { CreditCard, FileSpreadsheet, Search, RefreshCw, X } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import { api } from '../../api/client';
 import SearchableSelect from '../../components/SearchableSelect.jsx';
@@ -38,6 +38,7 @@ export default function PainelPagamentosPeriodo() {
   const [r, setR] = useState(null); const [busy, setBusy] = useState(false); const [erro, setErro] = useState('');
   const [titAberto, setTitAberto] = useState(null);
   const [todas, setTodas] = useState(false);
+  const [explode, setExplode] = useState(null);   // [29/12/2026] { dim: 'forma'|'conta'|'classe', chave, titulo } -> modal com os titulos por tras da barra
 
   useEffect(() => { api.pagRateioOpcoes().then(setOpc).catch(() => {}); }, []);
   const qs = useMemo(() => {
@@ -95,11 +96,11 @@ export default function PainelPagamentosPeriodo() {
   }
 
   const Tot = ({ l, v, sub, cls = 'text-prim-400' }) => (<div className="kpi"><div className="kpi-label text-xs">{l}</div><div className={`kpi-value ${cls}`}>{v}</div>{sub && <div className="text-[11px] text-gray-500 mt-0.5">{sub}</div>}</div>);
-  const Barras = ({ titulo, itens, total }) => (
+  const Barras = ({ titulo, itens, total, dim }) => (
     <div className="card p-4">
-      <div className="text-sm font-semibold text-prim-400 mb-2">{titulo}</div>
+      <div className="text-sm font-semibold text-prim-400 mb-2">{titulo} <span className="text-[10px] font-normal text-gray-500">· clique para abrir os títulos</span></div>
       <div className="space-y-1.5">{itens.map(([k, v]) => (
-        <div key={k} className="text-xs">
+        <div key={k} className="text-xs cursor-pointer rounded hover:bg-ink-800/70 px-1 -mx-1" title="abrir os títulos desta barra" onClick={() => setExplode({ dim, chave: k, titulo })}>
           <div className="flex justify-between text-gray-400"><span className="truncate pr-2">{k}</span><span className="font-mono text-gray-300">{fmt(v)}</span></div>
           <div className="h-1.5 bg-ink-700 rounded overflow-hidden"><div className="h-full bg-prim-500" style={{ width: `${total ? (v / total) * 100 : 0}%` }} /></div>
         </div>))}
@@ -147,9 +148,9 @@ export default function PainelPagamentosPeriodo() {
             <Tot l="No prazo" v={`${tot.nAtr ? Math.round(tot.noPrazo / tot.nAtr * 1000) / 10 : 0}%`} sub={`${fmtN(tot.comAtraso)} com atraso`} cls={tot.nAtr && tot.noPrazo / tot.nAtr >= 0.85 ? 'text-emerald-400' : 'text-amber-400'} />
           </div>
           <div className="grid md:grid-cols-3 gap-4">
-            <Barras titulo="Por forma de pagamento" itens={tot.forma} total={tot.pago} />
-            <Barras titulo="Por caixa de pagamento (conta)" itens={tot.conta.slice(0, 8)} total={tot.pago} />
-            <Barras titulo={`Por classe financeira (${modo === 'P' ? 'pago' : 'valor'}, 8 maiores)`} itens={tot.classe} total={modo === 'P' ? tot.pago : tot.valor} />
+            <Barras titulo="Por forma de pagamento" itens={tot.forma} total={tot.pago} dim="forma" />
+            <Barras titulo="Por caixa de pagamento (conta)" itens={tot.conta.slice(0, 8)} total={tot.pago} dim="conta" />
+            <Barras titulo={`Por classe financeira (${modo === 'P' ? 'pago' : 'valor'}, 8 maiores)`} itens={tot.classe} total={modo === 'P' ? tot.pago : tot.valor} dim="classe" />
           </div>
         </>
       )}
@@ -205,7 +206,97 @@ export default function PainelPagamentosPeriodo() {
               <button className="text-prim-400 hover:underline ml-2" onClick={() => setTodas(true)}>mostrar todas</button></div>)}
         </div>
       </div>
+      {explode && <ModalExplode explode={explode} linhas={filtradas} modo={modo} periodo={`${dBR(de)} a ${dBR(ate)}`} cortado={r?.cortado}
+        onClose={() => setExplode(null)} onTitulo={l => setTitAberto(l.lancto)} onFornecedor={l => nav(`/pagamentos/fornecedor/${l.agn_id}`)} />}
       {titAberto && <ModalTitulo lancto={titAberto} onClose={() => setTitAberto(null)} />}
+    </div>
+  );
+}
+
+// [29/12/2026] Devolutiva da Quality (15/12: "Tem como explodir os titulos?"): clique numa barra de "Por forma de pagamento", "Por caixa
+// de pagamento" ou "Por classe financeira" abre esta lista com os titulos que compoem aquele valor. Nao vai ao servidor: filtra as mesmas
+// linhas ja carregadas na tela (por isso bate ao centavo com a barra). Forma e caixa consideram so as linhas com valor pago (como o grafico);
+// classe soma o pago (modo Pagamento) ou o valor (modo Vencimento). Linha abre o titulo; fornecedor abre a ficha; Excel exporta a lista.
+function ModalExplode({ explode, linhas, modo, periodo, cortado, onClose, onTitulo, onFornecedor }) {
+  const { dim, chave, titulo } = explode;
+  const [busca, setBusca] = useState('');
+  const semKey = { forma: '(sem forma)', conta: '(sem conta)', classe: '(sem classe)' }[dim];
+  const base = useMemo(() => linhas.filter(l => (dim === 'classe' || l.pago) && (l[dim] || semKey) === chave), [linhas, dim, chave, semKey]);
+  const lista = useMemo(() => filtraBusca(base, busca), [base, busca]);
+  const { ordenadas, th } = useOrdena(lista, { documento: l => `${l.documento}-${l.parcela}` });
+  const tot = useMemo(() => {
+    const t = { valor: 0, pago: 0, saldo: 0, forn: new Set() };
+    for (const l of lista) { t.valor += l.valor; t.pago += l.pago; t.saldo += l.saldo; t.forn.add(l.agn_id); }
+    return { ...t, forn: t.forn.size };
+  }, [lista]);
+  const rotuloDim = { forma: 'Forma de pagamento', conta: 'Caixa de pagamento', classe: 'Classe financeira' }[dim];
+  useEffect(() => { const h = e => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', h); return () => window.removeEventListener('keydown', h); }, [onClose]);
+
+  function exportXlsx() {
+    const dados = ordenadas.map(l => ({
+      Documento: l.documento, Fornecedor: l.fornecedor, 'Cód.': l.agn_id, Filial: l.fil_id, Valor: l.valor, 'Valor pago': l.pago, ...(modo === 'V' ? { Saldo: l.saldo } : {}),
+      Parcela: l.parcela, 'Tipo doc': l.tipo, 'Doc. fiscal': l.doc_fiscal, Emissão: dBR(l.emissao), Vencimento: dBR(l.vencto), Pagamento: dBR(l.pagamento),
+      'Atraso (dias úteis)': l.atraso, 'Forma de pagto': l.forma, 'Caixa de pagto': l.conta, 'Classe financeira': l.classe, 'Centro de custo': l.centro_custo, Projeto: l.projeto, Histórico: l.hist
+    }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dados), 'Títulos');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([[rotuloDim, chave], ['Período', periodo], ['Por', modo === 'P' ? 'data de pagamento' : 'vencimento'], [], ['Linhas', lista.length], ['Fornecedores', tot.forn], ['Valor', tot.valor], ['Pago', tot.pago]]), 'Filtro e totais');
+    XLSX.writeFile(wb, `titulos-${dim}-${chave.replace(/[^\w.-]+/g, '_').slice(0, 40)}.xlsx`);
+  }
+
+  return (
+    <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4" onClick={onClose}>
+      <div className="card w-full max-w-7xl max-h-[90vh] flex flex-col" onClick={e => e.stopPropagation()}>
+        <div className="px-4 py-3 border-b border-ink-700 flex items-center gap-3 flex-wrap">
+          <div className="flex-1 min-w-[260px]">
+            <div className="text-[10px] uppercase text-gray-500">{titulo}</div>
+            <div className="text-sm font-semibold text-prim-400">{rotuloDim}: <span className="text-gray-100">{chave}</span></div>
+            <div className="text-xs text-gray-400">{periodo} · {fmtN(lista.length)} título(s) · {fmtN(tot.forn)} fornecedor(es) · valor {fmt(tot.valor)} · pago <span className="text-emerald-300">{fmt(tot.pago)}</span>{modo === 'V' && <> · saldo <span className="text-rose-300">{fmt(tot.saldo)}</span></>}</div>
+          </div>
+          <div className="flex items-center gap-2 bg-ink-800 px-2 rounded"><Search size={14} className="text-gray-500" />
+            <input className="bg-transparent outline-none py-1 text-sm w-56" placeholder="Filtrar (fornecedor, documento, valor...)" value={busca} onChange={e => setBusca(e.target.value)} autoFocus /></div>
+          <button className="btn-ghost" onClick={exportXlsx} disabled={!lista.length}><FileSpreadsheet size={16} /> Excel</button>
+          <button className="btn-ghost" onClick={onClose} title="fechar (Esc)"><X size={16} /></button>
+        </div>
+        {cortado && <div className="mx-4 mt-2 bg-amber-900/40 text-amber-200 text-xs rounded p-2">A lista do período foi cortada pelo limite de linhas; este detalhe considera só o que está carregado na tela (o mesmo que o gráfico).</div>}
+        <div className="overflow-auto flex-1">
+          <table className="w-full text-xs">
+            <thead className="bg-ink-900/90 text-gray-400 uppercase text-[10px] sticky top-0"><tr>
+              {th('Documento', 'documento', 'text-left p-2 pl-3')}{th('Fornecedor', 'fornecedor', 'text-left p-2')}{th('Valor', 'valor', 'text-right p-2')}{th('Valor pago', 'pago', 'text-right p-2')}
+              {modo === 'V' && th('Saldo', 'saldo', 'text-right p-2')}
+              {th('Parc.', 'parcela', 'text-center p-2')}{th('Tipo doc', 'tipo', 'text-center p-2')}{th('Fiscal', 'doc_fiscal', 'text-center p-2')}
+              {th('Vencimento', 'vencto', 'text-center p-2')}{th('Pagamento', 'pagamento', 'text-center p-2')}{th('Atraso', 'atraso', 'text-right p-2')}
+              {dim !== 'forma' && th('Forma de pagto', 'forma', 'text-left p-2')}{dim !== 'conta' && th('Caixa de pagto', 'conta', 'text-left p-2')}{dim !== 'classe' && th('Classe financeira', 'classe', 'text-left p-2')}
+              {th('Histórico', 'hist', 'text-left p-2 pr-3')}
+            </tr></thead>
+            <tbody>
+              {ordenadas.map((l, i) => (
+                <tr key={`${l.lancto}-${l.baixa ?? i}`} className="border-t border-ink-700 hover:bg-ink-800/50 cursor-pointer" onClick={() => onTitulo(l)} title="abrir o título">
+                  <td className="p-2 pl-3 font-mono text-prim-300">{l.documento}</td>
+                  <td className="p-2 text-gray-200"><span className="hover:underline" onClick={e => { e.stopPropagation(); onFornecedor(l); }} title="abrir a ficha">{l.fornecedor}</span>
+                    <div className="text-[10px] text-gray-500 font-mono">cód. {l.agn_id} · fil. {l.fil_id}{l.grupo ? ' · GRUPO' : ''}{l.folha ? ' · FOLHA' : ''}{l.fisco ? ' · IMPOSTO' : ''}{l.fator < 1 ? ` · ${(l.fator * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}% do título` : ''}</div></td>
+                  <td className="p-2 text-right font-mono text-gray-400">{fmt(l.valor)}</td>
+                  <td className="p-2 text-right font-mono text-gray-200">{l.pago ? fmt(l.pago) : '—'}</td>
+                  {modo === 'V' && <td className="p-2 text-right font-mono text-rose-300">{l.saldo > 0 ? fmt(l.saldo) : '—'}</td>}
+                  <td className="p-2 text-center font-mono text-gray-400">{l.parcela}</td><td className="p-2 text-center text-gray-400">{l.tipo}</td>
+                  <td className="p-2 text-center"><span className={l.doc_fiscal === 'PRO' ? 'text-gray-400' : 'text-sky-300'}>{l.doc_fiscal}</span></td>
+                  <td className="p-2 text-center font-mono text-gray-400">{dBR(l.vencto)}</td><td className="p-2 text-center font-mono text-gray-300">{dBR(l.pagamento)}</td>
+                  <td className="p-2 text-right font-mono"><span className={l.atraso > 0 ? 'text-amber-400' : 'text-emerald-400'}>{l.atraso == null ? '—' : l.atraso > 0 ? `+${l.atraso}d` : l.atraso < 0 ? `${l.atraso}d` : 'no dia'}</span></td>
+                  {dim !== 'forma' && <td className="p-2 text-gray-300">{l.forma || '—'}</td>}{dim !== 'conta' && <td className="p-2 text-gray-400">{l.conta || '—'}</td>}
+                  {dim !== 'classe' && <td className="p-2 text-gray-400">{l.classe}{l.rateado && <span className="text-[9px] ml-1 px-1 rounded bg-ink-700 text-gray-400">rateado</span>}</td>}
+                  <td className="p-2 pr-3 text-gray-500">{l.hist}</td>
+                </tr>))}
+              {!lista.length && <tr><td colSpan={16} className="p-8 text-center text-gray-500">Nada encontrado.</td></tr>}
+            </tbody>
+            {lista.length > 0 && (
+              <tfoot className="bg-ink-900/90 text-gray-300 sticky bottom-0"><tr className="border-t-2 border-ink-600 font-semibold">
+                <td className="p-2 pl-3" colSpan={2}>Total · {fmtN(lista.length)} título(s)</td>
+                <td className="p-2 text-right font-mono">{fmt(tot.valor)}</td><td className="p-2 text-right font-mono text-emerald-300">{fmt(tot.pago)}</td>
+                {modo === 'V' && <td className="p-2 text-right font-mono text-rose-300">{fmt(tot.saldo)}</td>}
+                <td colSpan={11} /></tr></tfoot>)}
+          </table>
+        </div>
+      </div>
     </div>
   );
 }
